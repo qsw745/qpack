@@ -1012,8 +1012,8 @@ export default function App() {
   // 完整主窗口模式
   return (
     <div className="flex h-screen flex-col bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
-      {/* 顶部极简工具栏 */}
-      <header className="flex h-13 shrink-0 items-center justify-between gap-3 border-b border-zinc-200/80 bg-white/90 px-4 backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-950/90">
+      {/* 顶部极简工具栏（relative z-30 确保下拉菜单浮于 main 之上不被 backdrop-blur 遮挡） */}
+      <header className="relative z-30 flex h-13 shrink-0 items-center justify-between gap-3 border-b border-zinc-200/80 bg-white/90 px-4 backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-950/90">
         <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
@@ -1057,7 +1057,7 @@ export default function App() {
                   value={encodingOverride}
                   onChange={(e) => handleEncodingChange(e.target.value)}
                   title={`当前识别编码：${archive.detectedEncoding}`}
-                  className="cursor-pointer appearance-none rounded-lg border border-zinc-200 bg-white py-1.5 pr-6 pl-7 text-xs text-zinc-700 outline-none hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                  className="h-8 cursor-pointer appearance-none rounded-lg border border-zinc-200 bg-white pr-6 pl-7 text-xs text-zinc-700 outline-none hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
                 >
                   {ENCODING_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -1073,7 +1073,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => handleExtractToFolder(true)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 transition hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-300"
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-medium text-blue-700 transition hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-300"
                 >
                   <FolderOutput className="h-3.5 w-3.5" />
                   解压选中 ({selectedPaths.size})
@@ -1084,7 +1084,7 @@ export default function App() {
                 type="button"
                 onClick={() => openCompressModal([archive.path])}
                 title="将该压缩包/DMG 文件重新打包压缩为 ZIP / 7Z 等格式"
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
               >
                 <FolderPlus className="h-3.5 w-3.5" />
                 打包此文件
@@ -1093,55 +1093,70 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => handleExtractToFolder(false)}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
               >
                 <FolderOpen className="h-3.5 w-3.5" />
                 解压到...
               </button>
 
-              {/* 分裂式智能解压按钮（支持下拉切换解压到此处/同名文件夹） */}
-              <div className="relative flex items-center" ref={extractMenuRef}>
+              {/* 分裂式智能解压按钮（统一 h-8 精确对齐，下拉切换解压模式） */}
+              <div
+                className="relative inline-flex h-8 items-stretch rounded-lg shadow-xs"
+                ref={extractMenuRef}
+              >
                 <button
                   type="button"
                   onClick={() => handleExtractFromBrowser("smart")}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-l-lg bg-blue-600 py-1.5 pr-2.5 pl-3.5 text-xs font-medium text-white shadow-xs transition hover:bg-blue-700 active:scale-[0.99]"
+                  className="inline-flex h-full cursor-pointer items-center gap-1.5 rounded-l-lg bg-blue-600 pr-2.5 pl-3 text-xs font-medium text-white transition hover:bg-blue-700 active:bg-blue-800"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  智能解压
+                  <span>智能解压</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setExtractMenuOpen((v) => !v)}
+                  aria-expanded={extractMenuOpen}
+                  aria-haspopup="menu"
                   title="更多解压方式"
-                  className="inline-flex cursor-pointer items-center rounded-r-lg border-l border-blue-500 bg-blue-600 px-1.5 py-1.5 text-white shadow-xs transition hover:bg-blue-700"
+                  className="inline-flex h-full cursor-pointer items-center justify-center rounded-r-lg border-l border-blue-500/80 bg-blue-600 px-2 text-white transition hover:bg-blue-700 active:bg-blue-800"
                 >
-                  <ChevronDown className="h-3.5 w-3.5" />
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                      extractMenuOpen ? "rotate-180" : ""
+                    }`}
+                  />
                 </button>
 
                 {extractMenuOpen && (
-                  <div className="absolute top-10 right-0 z-40 w-52 overflow-hidden rounded-xl border border-zinc-200 bg-white py-1 text-xs text-zinc-700 shadow-xl dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
+                  <div
+                    role="menu"
+                    className="absolute top-full right-0 z-50 mt-1.5 w-56 overflow-hidden rounded-xl border border-zinc-200 bg-white py-1 text-xs text-zinc-700 shadow-xl dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+                  >
                     <button
                       type="button"
+                      role="menuitem"
                       onClick={() => handleExtractFromBrowser("smart")}
                       className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800"
                     >
-                      <Sparkles className="h-3.5 w-3.5 text-blue-500" />
+                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-blue-500" />
                       <span>智能解压到同级目录</span>
                     </button>
                     <button
                       type="button"
+                      role="menuitem"
                       onClick={() => handleExtractFromBrowser("here")}
                       className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800"
                     >
-                      <FolderOpen className="h-3.5 w-3.5 text-zinc-500" />
+                      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
                       <span>直接解压到同级目录</span>
                     </button>
                     <button
                       type="button"
+                      role="menuitem"
                       onClick={() => handleExtractFromBrowser("subfolder")}
                       className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800"
                     >
-                      <Folder className="h-3.5 w-3.5 text-zinc-500" />
+                      <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
                       <span className="truncate">
                         解压到 {archive.suggestedFolderName}/
                       </span>
@@ -1149,10 +1164,11 @@ export default function App() {
                     <div className="my-1 border-t border-zinc-100 dark:border-zinc-800" />
                     <button
                       type="button"
+                      role="menuitem"
                       onClick={() => handleExtractToFolder(false)}
                       className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800"
                     >
-                      <FolderOutput className="h-3.5 w-3.5 text-zinc-500" />
+                      <FolderOutput className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
                       <span>解压到其他文件夹...</span>
                     </button>
                   </div>
