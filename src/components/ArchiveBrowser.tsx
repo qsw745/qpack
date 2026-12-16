@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
+  ArrowUp,
   ArrowUpDown,
+  ListChecks,
+  FolderSearch,
   CheckSquare,
   ChevronRight,
   Copy,
@@ -24,23 +27,19 @@ import {
 import { useAppStore } from "../stores/useAppStore";
 import { formatBytes } from "../lib/api";
 import type { ArchiveEntry } from "../types/archive";
+import { PreviewDialog } from "./PreviewDialog";
+import {
+  adjacentPreview, buildDirectoryItems, canEnterArchive, directoryView, invertedSelection,
+  parentDirectory, searchView, type DisplayItem,
+} from "../lib/archiveBrowser";
+import { parentArchives, returnToArchive } from "../lib/nestedArchives";
 
-interface DisplayItem {
-  key: string;
-  path: string;
-  name: string;
-  isDir: boolean;
-  size: number;
-  compressedSize: number;
-  modified: string | null;
-  encrypted: boolean;
-  childCount?: number;
-}
+const nameOrder = new Intl.Collator("zh-CN", { numeric: true });
 
 type SortKey = "name" | "size" | "modified";
 
 interface ArchiveBrowserProps {
-  onPreviewFile: (entryPath: string) => void;
+  onExtractFile: (entryPath: string) => void;
   onExtractSelected: () => void;
   onSmartExtractAll: () => void;
   onExtractHereAll: () => void;
@@ -76,96 +75,8 @@ function getFileIcon(name: string, isDir: boolean) {
   return <File className="h-4 w-4 text-zinc-400" />;
 }
 
-/** 将扁平条目按当前目录层级聚合为直接子项（支持隐式目录） */
-function buildDirectoryItems(
-  entries: ArchiveEntry[],
-  currentDir: string,
-  searchQuery: string
-): DisplayItem[] {
-  const q = searchQuery.trim().toLowerCase();
-
-  // 搜索模式下直接跨层级全局检索
-  if (q) {
-    return entries
-      .filter(
-        (e) =>
-          e.name.toLowerCase().includes(q) || e.path.toLowerCase().includes(q)
-      )
-      .map((e) => ({
-        key: `${e.index}-${e.path}`,
-        path: e.path.replace(/\/$/, ""),
-        name: e.path.replace(/\/$/, ""),
-        isDir: e.isDir,
-        size: e.size,
-        compressedSize: e.compressedSize,
-        modified: e.modified,
-        encrypted: e.encrypted,
-      }));
-  }
-
-  const prefix = currentDir ? `${currentDir.replace(/\/$/, "")}/` : "";
-  const map = new Map<string, DisplayItem>();
-
-  for (const entry of entries) {
-    const clean = entry.path.replace(/^\/+/, "").replace(/\/+$/, "");
-    if (!clean) continue;
-
-    if (prefix && !clean.startsWith(prefix)) continue;
-    const rest = prefix ? clean.slice(prefix.length) : clean;
-    if (!rest) continue;
-
-    const slashIdx = rest.indexOf("/");
-    if (slashIdx === -1) {
-      // 直接子文件或目录
-      const existing = map.get(rest);
-      if (existing) {
-        if (entry.isDir) existing.isDir = true;
-        if (!existing.modified && entry.modified) existing.modified = entry.modified;
-      } else {
-        map.set(rest, {
-          key: clean,
-          path: clean,
-          name: rest,
-          isDir: entry.isDir,
-          size: entry.size,
-          compressedSize: entry.compressedSize,
-          modified: entry.modified,
-          encrypted: entry.encrypted,
-          childCount: entry.isDir ? 0 : undefined,
-        });
-      }
-    } else {
-      // 隐式子目录
-      const folderName = rest.slice(0, slashIdx);
-      const folderPath = prefix ? `${prefix}${folderName}` : folderName;
-      const existing = map.get(folderName);
-      if (existing) {
-        existing.isDir = true;
-        existing.size += entry.size;
-        existing.compressedSize += entry.compressedSize;
-        existing.childCount = (existing.childCount ?? 0) + (entry.isDir ? 0 : 1);
-        if (entry.encrypted) existing.encrypted = true;
-      } else {
-        map.set(folderName, {
-          key: folderPath,
-          path: folderPath,
-          name: folderName,
-          isDir: true,
-          size: entry.size,
-          compressedSize: entry.compressedSize,
-          modified: entry.modified,
-          encrypted: entry.encrypted,
-          childCount: entry.isDir ? 0 : 1,
-        });
-      }
-    }
-  }
-
-  return Array.from(map.values());
-}
-
 export function ArchiveBrowser({
-  onPreviewFile,
+  onExtractFile,
   onExtractSelected,
   onSmartExtractAll,
   onExtractHereAll,
@@ -176,17 +87,36 @@ export function ArchiveBrowser({
   const currentDir = useAppStore((s) => s.currentDir);
   const searchQuery = useAppStore((s) => s.searchQuery);
   const selectedPaths = useAppStore((s) => s.selectedPaths);
-  const setCurrentDir = useAppStore((s) => s.setCurrentDir);
-  const setSearchQuery = useAppStore((s) => s.setSearchQuery);
+  const parents = parentArchives();
+  const searchRef = useRef<HTMLInputElement>(null);
+  const selectionAnchor = useRef<number | null>(null);
+  const locatePath = useRef<string | null>(null);
   const toggleSelect = useAppStore((s) => s.toggleSelect);
   const selectAll = useAppStore((s) => s.selectAll);
   const clearSelection = useAppStore((s) => s.clearSelection);
   const showToast = useAppStore((s) => s.showToast);
 
+  const [preview, setPreview] = useState<ArchiveEntry | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortAsc, setSortAsc] = useState(true);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const scrollParentRef = useRef<HTMLDivElement>(null);
+
+  function setCurrentDir(dir: string, locate?: string) {
+    locatePath.current = locate ?? null;
+    useAppStore.setState(directoryView(dir, locate));
+    scrollParentRef.current?.focus({ preventScroll: true });
+  }
+
+  function setSearchQuery(query: string) {
+    useAppStore.setState(searchView(query));
+  }
+
+  function goUp() {
+    if (searchQuery) setSearchQuery("");
+    else if (currentDir) setCurrentDir(parentDirectory(currentDir), currentDir);
+    else if (parents.length) returnToArchive(parents.length - 1);
+  }
 
   // 点击页面空白处、滚动或按 Esc 时关闭右键菜单
   useEffect(() => {
@@ -213,7 +143,7 @@ export function ArchiveBrowser({
       if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
       let cmp = 0;
       if (sortKey === "name") {
-        cmp = a.name.localeCompare(b.name, "zh-CN", { numeric: true });
+        cmp = nameOrder.compare(a.name, b.name);
       } else if (sortKey === "size") {
         cmp = a.size - b.size;
       } else {
@@ -230,11 +160,66 @@ export function ArchiveBrowser({
     overscan: 16,
   });
 
+  useEffect(() => {
+    selectionAnchor.current = null;
+    const index = locatePath.current ? items.findIndex((item) => item.path === locatePath.current) : -1;
+    locatePath.current = null;
+    if (index >= 0) rowVirtualizer.scrollToIndex(index, { align: "center" });
+    else scrollParentRef.current?.scrollTo(0, 0);
+  }, [items, rowVirtualizer]);
+
+  useEffect(() => {
+    if (preview || contextMenu || !archive) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || document.querySelector("dialog[open], [aria-modal=true]")) return;
+      const view = useAppStore.getState();
+      if (view.activeTask || view.compressModalOpen) return;
+      const el = e.target as HTMLElement;
+      if (el !== document.body && !scrollParentRef.current?.parentElement?.contains(el)) return;
+      if (el === searchRef.current && e.key === "Escape") {
+        setSearchQuery("");
+        scrollParentRef.current?.focus();
+        return;
+      }
+      if (el.matches("input, textarea, select, button") || el.isContentEditable) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      if (mod && key === "f") {
+        searchRef.current?.focus();
+        searchRef.current?.select();
+      } else if (mod && key === "a") {
+        selectAll(items.map((item) => item.path));
+      } else if (mod && e.shiftKey && key === "i") {
+        selectAll(invertedSelection(items, selectedPaths));
+      } else if (key === "backspace" || (key === "arrowup" && (mod || e.altKey))) {
+        goUp();
+      } else if (key === "escape") {
+        if (searchQuery) setSearchQuery("");
+        else clearSelection();
+      } else if (key === " " || key === "enter") {
+        const item = items.find((candidate) => selectedPaths.has(candidate.path));
+        if (!item || e.repeat) return;
+        openItem(item);
+      } else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   if (!archive) return null;
 
   const breadcrumbs = currentDir ? currentDir.split("/").filter(Boolean) : [];
   const allSelected =
     items.length > 0 && items.every((item) => selectedPaths.has(item.path));
+
+  function openItem(item: DisplayItem) {
+    if (item.isDir) {
+      setCurrentDir(item.path);
+    } else if (item.entry) {
+      setPreview(item.entry);
+    }
+  }
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -262,6 +247,29 @@ export function ArchiveBrowser({
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-xs">
           <button
             type="button"
+            title="返回上一级 (⌫)"
+            aria-label="返回上一级"
+            disabled={!parents.length && !currentDir && !searchQuery}
+            onClick={goUp}
+            className="shrink-0 cursor-pointer rounded-md p-1.5 hover:bg-zinc-200/70 disabled:cursor-default disabled:opacity-35 dark:hover:bg-zinc-800"
+          >
+            <ArrowUp className="h-3.5 w-3.5" />
+          </button>
+          {parents.map((frame, index) => (
+            <div key={frame.archive.path} className="flex shrink-0 items-center gap-1">
+              <button
+                title={frame.archive.fileName}
+                onClick={() => returnToArchive(index)}
+                type="button"
+                className="max-w-28 cursor-pointer truncate rounded-md px-2 py-1 text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950"
+              >
+                {frame.archive.fileName}
+              </button>
+              <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
+            </div>
+          ))}
+          <button
+            type="button"
             onClick={() => setCurrentDir("")}
             className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 py-1 transition ${
               breadcrumbs.length === 0
@@ -270,7 +278,7 @@ export function ArchiveBrowser({
             }`}
           >
             <Home className="h-3.5 w-3.5" />
-            <span>根目录</span>
+            <span title={archive.fileName} className="max-w-36 truncate">{parents.length ? archive.fileName : "根目录"}</span>
           </button>
 
           {breadcrumbs.map((seg, idx) => {
@@ -296,10 +304,11 @@ export function ArchiveBrowser({
         </div>
 
         {/* 实时搜索 */}
-        <div className="relative w-56 shrink-0">
+        <div className="relative w-44 shrink-0 lg:w-56">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
           <input
             type="text"
+            ref={searchRef}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="搜索包内文件..."
@@ -318,7 +327,7 @@ export function ArchiveBrowser({
       </div>
 
       {/* 表头 */}
-      <div className="grid grid-cols-[36px_1fr_110px_160px_68px] items-center border-b border-zinc-200/80 bg-white px-3 py-2 text-xs font-medium text-zinc-500 select-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400">
+      <div className="grid grid-cols-[36px_minmax(0,1fr)_92px_152px_56px] items-center border-b border-zinc-200/80 bg-white px-3 py-2 text-xs font-medium text-zinc-500 select-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400">
         <div className="flex justify-center">
           <input
             type="checkbox"
@@ -361,20 +370,22 @@ export function ArchiveBrowser({
       {/* 虚拟滚动列表主体 */}
       <div
         ref={scrollParentRef}
+        tabIndex={0}
+        aria-label="压缩包文件列表"
         onScroll={() => {
           if (contextMenu) setContextMenu(null);
         }}
         onContextMenu={(e) => {
           e.preventDefault();
           const menuW = 220;
-          const menuH = 190;
+          const menuH = 230;
           setContextMenu({
             x: Math.min(e.clientX, window.innerWidth - menuW - 8),
-            y: Math.min(e.clientY, window.innerHeight - menuH - 8),
+            y: Math.max(8, Math.min(e.clientY, window.innerHeight - menuH - 8)),
             item: null,
           });
         }}
-        className="flex-1 overflow-auto bg-white dark:bg-zinc-950"
+        className="flex-1 overflow-auto bg-white outline-none dark:bg-zinc-950"
       >
         {items.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center text-sm text-zinc-400">
@@ -402,12 +413,21 @@ export function ArchiveBrowser({
                     height: `${vRow.size}px`,
                     transform: `translateY(${vRow.start}px)`,
                   }}
-                  onDoubleClick={() => {
-                    if (item.isDir) {
-                      setCurrentDir(item.path);
+                  onClick={(event) => {
+                    if ((event.target as Element).closest("input, button")) return;
+                    scrollParentRef.current?.focus({ preventScroll: true });
+                    if (event.shiftKey && selectionAnchor.current !== null) {
+                      const start = Math.min(selectionAnchor.current, vRow.index);
+                      const end = Math.max(selectionAnchor.current, vRow.index);
+                      selectAll(items.slice(start, end + 1).map((row) => row.path));
                     } else {
-                      onPreviewFile(item.path);
+                      selectionAnchor.current = vRow.index;
+                      if (event.metaKey || event.ctrlKey) toggleSelect(item.path);
+                      else selectAll([item.path]);
                     }
+                  }}
+                  onDoubleClick={(event) => {
+                    if (!(event.target as Element).closest("input, button")) openItem(item);
                   }}
                   onContextMenu={(e) => {
                     e.preventDefault();
@@ -416,14 +436,14 @@ export function ArchiveBrowser({
                       selectAll([item.path]);
                     }
                     const menuW = 228;
-                    const menuH = 290;
+                    const menuH = 382;
                     setContextMenu({
                       x: Math.min(e.clientX, window.innerWidth - menuW - 8),
-                      y: Math.min(e.clientY, window.innerHeight - menuH - 8),
+                      y: Math.max(8, Math.min(e.clientY, window.innerHeight - menuH - 8)),
                       item,
                     });
                   }}
-                  className={`grid grid-cols-[36px_1fr_110px_160px_68px] items-center border-b border-zinc-100/80 px-3 text-sm transition select-none dark:border-zinc-900 ${
+                  className={`grid grid-cols-[36px_minmax(0,1fr)_92px_152px_56px] items-center border-b border-zinc-100/80 px-3 text-sm transition select-none dark:border-zinc-900 ${
                     checked
                       ? "bg-blue-50/70 dark:bg-blue-950/30"
                       : "hover:bg-zinc-50 dark:hover:bg-zinc-900/60"
@@ -433,7 +453,12 @@ export function ArchiveBrowser({
                     <input
                       type="checkbox"
                       checked={checked}
-                      onChange={() => toggleSelect(item.path)}
+                      aria-label={`选择 ${item.name}`}
+                      onChange={() => {
+                        selectionAnchor.current = vRow.index;
+                        toggleSelect(item.path);
+                        scrollParentRef.current?.focus({ preventScroll: true });
+                      }}
                       className="h-3.5 w-3.5 cursor-pointer rounded accent-blue-600"
                     />
                   </div>
@@ -463,7 +488,7 @@ export function ArchiveBrowser({
                     {item.isDir && item.size === 0 ? "—" : formatBytes(item.size)}
                   </div>
 
-                  <div className="pr-2 text-right font-mono text-xs text-zinc-400 dark:text-zinc-500">
+                  <div className="pr-2 text-right font-mono text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
                     {item.modified ?? "—"}
                   </div>
 
@@ -471,8 +496,9 @@ export function ArchiveBrowser({
                     {!item.isDir && (
                       <button
                         type="button"
-                        onClick={() => onPreviewFile(item.path)}
-                        title="快速预览"
+                        onClick={() => openItem(item)}
+                        aria-label={`预览 ${item.name}`}
+                        title={canEnterArchive(item.name) ? "打开内层压缩包" : "快速预览 (空格)"}
                         className="cursor-pointer rounded-md p-1 text-zinc-400 transition hover:bg-zinc-200/70 hover:text-blue-600 dark:hover:bg-zinc-800 dark:hover:text-blue-400"
                       >
                         <Eye className="h-3.5 w-3.5" />
@@ -503,22 +529,37 @@ export function ArchiveBrowser({
           <span>{archive.engine}</span>
         </div>
 
-        <div className="flex items-center gap-1.5 text-blue-600 dark:text-blue-400">
-          <Sparkles className="h-3.5 w-3.5" />
-          <span>
+        <div className="flex min-w-0 items-center gap-1.5 text-blue-600 dark:text-blue-400">
+          <Sparkles className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate" title={archive.suggestedFolderName}>
             {archive.smartExtractWillCreateFolder
               ? `智能解压将自动新建 "${archive.suggestedFolderName}/"`
               : "包内结构整洁，智能解压将直接展开"}
           </span>
         </div>
       </div>
+      {preview && (
+        <PreviewDialog
+          key={`${archive.path}:${preview.index}`}
+          archive={archive}
+          previous={adjacentPreview(items, preview.index, -1)}
+          next={adjacentPreview(items, preview.index, 1)}
+          onNavigate={setPreview}
+          entry={preview}
+          onClose={() => setPreview(null)}
+          onExtract={() => {
+            setPreview(null);
+            onExtractFile(preview.path);
+          }}
+        />
+      )}
       {/* 自定义文件列表右键菜单 */}
       {contextMenu && (
         <div
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onClick={(e) => e.stopPropagation()}
           onContextMenu={(e) => e.preventDefault()}
-          className="fixed z-50 w-56 overflow-hidden rounded-xl border border-zinc-200 bg-white py-1.5 text-xs text-zinc-700 shadow-xl dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
+          className="fixed z-50 max-h-[calc(100vh-16px)] w-56 overflow-auto rounded-xl border border-zinc-200 bg-white py-1.5 text-xs text-zinc-700 shadow-xl dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
         >
           {contextMenu.item && (
             <>
@@ -527,11 +568,7 @@ export function ArchiveBrowser({
                 onClick={() => {
                   const target = contextMenu.item!;
                   setContextMenu(null);
-                  if (target.isDir) {
-                    setCurrentDir(target.path);
-                  } else {
-                    onPreviewFile(target.path);
-                  }
+                  openItem(target);
                 }}
                 className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-2 text-left font-medium hover:bg-blue-50 hover:text-blue-600 dark:hover:bg-blue-950/50 dark:hover:text-blue-400"
               >
@@ -543,11 +580,24 @@ export function ArchiveBrowser({
                 ) : (
                   <>
                     <Eye className="h-3.5 w-3.5 text-blue-500" />
-                    <span>快速预览</span>
+                    <span>{canEnterArchive(contextMenu.item.name) ? "打开内层压缩包" : "快速预览"}</span>
                   </>
                 )}
               </button>
 
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const path = contextMenu.item!.path;
+                    setContextMenu(null);
+                    setCurrentDir(parentDirectory(path), path);
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                >
+                  <FolderSearch className="h-3.5 w-3.5" />在文件夹中显示
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -623,7 +673,7 @@ export function ArchiveBrowser({
               <button
                 type="button"
                 onClick={() => {
-                  const name = contextMenu.item!.name;
+                  const name = contextMenu.item!.entry?.name ?? contextMenu.item!.name;
                   setContextMenu(null);
                   navigator.clipboard
                     .writeText(name)
@@ -660,6 +710,16 @@ export function ArchiveBrowser({
 
           <div className="my-1 border-t border-zinc-100 dark:border-zinc-800" />
 
+          <button
+            type="button"
+            onClick={() => {
+              setContextMenu(null);
+              selectAll(invertedSelection(items, selectedPaths));
+            }}
+            className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800"
+          >
+            <ListChecks className="h-3.5 w-3.5" />反选当前列表
+          </button>
           <button
             type="button"
             onClick={() => {

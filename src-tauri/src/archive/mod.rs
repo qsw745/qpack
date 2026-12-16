@@ -1,9 +1,19 @@
 pub mod dmg;
 pub mod encoding;
 pub mod native;
+pub mod nested;
+pub mod preview;
 pub mod sevenz;
 pub mod smart;
 pub mod task_control;
+mod transaction;
+pub mod verify;
+pub mod volumes;
+pub(crate) use transaction::cleanup_stale;
+#[cfg(test)]
+mod format_fixtures;
+#[cfg(test)]
+mod reliability_tests;
 
 use crate::archive::task_control::{ProgressCallback, ProgressTracker, TaskController};
 use crate::error::{QPackError, QResult};
@@ -27,8 +37,8 @@ pub fn effective_extract_mode(options: &ExtractOptions) -> ExtractMode {
 pub fn get_engine_status() -> EngineStatus {
     let sevenz_bin = sevenz::find_sevenz_binary();
     let mut read_formats = vec![
-        "zip", "7z", "tar", "tar.gz", "tgz", "tar.bz2", "tar.xz", "tar.zst", "gz", "bz2", "xz",
-        "zst",
+        "zip", "jar", "apk", "ipa", "epub", "cbz", "7z", "tar", "tar.gz", "tgz", "tar.bz2", "tbz",
+        "tbz2", "tar.xz", "txz", "tar.zst", "tzst", "gz", "bz2", "xz", "zst", "zstd",
     ]
     .into_iter()
     .map(String::from)
@@ -40,7 +50,8 @@ pub fn get_engine_status() -> EngineStatus {
 
     if sevenz_bin.is_some() {
         for ext in [
-            "rar", "iso", "cab", "dmg", "wim", "rpm", "deb", "lzh", "arj", "cpio",
+            "rar", "iso", "cab", "dmg", "wim", "esd", "rpm", "deb", "lzh", "lha", "arj", "cpio",
+            "001", "z01", "r00",
         ] {
             if !read_formats.iter().any(|f| f == ext) {
                 read_formats.push(ext.into());
@@ -82,70 +93,83 @@ pub fn inspect_archive(
         ));
     }
 
-    let format = ArchiveFormat::from_path(archive_path);
-    let archive_size = fs::metadata(archive_path)?.len();
+    let volumes = volumes::resolve(archive_path)?;
+    let archive_path = Path::new(&volumes.first_path);
+    let format = volumes.format;
+    let archive_size = volumes.total_bytes;
     let file_name = archive_path
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("archive")
         .to_string();
 
-    let (entries, detected_encoding, engine) = match format {
-        ArchiveFormat::Zip => match native::inspect_zip(archive_path, override_encoding) {
-            Ok((e, enc)) => (e, enc, "Rust 原生引擎".to_string()),
-            Err(_) if sevenz::find_sevenz_binary().is_some() => {
+    let (entries, detected_encoding, engine) = if volumes.multipart
+        && !volumes::numbered_zip(archive_path)
+    {
+        let entries = sevenz::inspect_with_sevenz_cli(archive_path, password)?;
+        (
+            entries,
+            "UTF-8".to_owned(),
+            "内置 7-Zip 引擎（分卷）".to_owned(),
+        )
+    } else {
+        match format {
+            ArchiveFormat::Zip => match native::inspect_zip(archive_path, override_encoding) {
+                Ok((e, enc)) => (e, enc, "Rust 原生引擎".to_string()),
+                Err(_) if sevenz::find_sevenz_binary().is_some() => {
+                    let e = sevenz::inspect_with_sevenz_cli(archive_path, password)?;
+                    (e, "UTF-8".to_string(), "内置 7-Zip 引擎".to_string())
+                }
+                Err(err) => return Err(err),
+            },
+            ArchiveFormat::Tar
+            | ArchiveFormat::TarGz
+            | ArchiveFormat::TarBz2
+            | ArchiveFormat::TarXz
+            | ArchiveFormat::TarZst => {
+                let (e, enc) = native::inspect_tar(archive_path, format, override_encoding)?;
+                (e, enc, "Rust 原生引擎".to_string())
+            }
+            ArchiveFormat::Gz | ArchiveFormat::Bz2 | ArchiveFormat::Xz | ArchiveFormat::Zst => {
+                let (e, enc) = native::inspect_single_stream(archive_path)?;
+                (e, enc, "Rust 原生引擎".to_string())
+            }
+            ArchiveFormat::SevenZ => match native::inspect_sevenz_native(archive_path, password) {
+                Ok((e, enc)) => (e, enc, "Rust 原生引擎 (7z)".to_string()),
+                Err(QPackError::InvalidPassword) => return Err(QPackError::InvalidPassword),
+                Err(_) if sevenz::find_sevenz_binary().is_some() => {
+                    let e = sevenz::inspect_with_sevenz_cli(archive_path, password)?;
+                    (e, "UTF-8".to_string(), "内置 7-Zip 引擎".to_string())
+                }
+                Err(err) => return Err(err),
+            },
+            ArchiveFormat::Dmg => {
+                #[cfg(target_os = "macos")]
+                {
+                    let e = dmg::inspect_dmg_macos(archive_path)?;
+                    (e, "UTF-8".to_string(), "macOS 原生 DMG 引擎".to_string())
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let e = sevenz::inspect_with_sevenz_cli(archive_path, password)?;
+                    (e, "UTF-8".to_string(), "内置 7-Zip 引擎".to_string())
+                }
+            }
+            ArchiveFormat::Rar
+            | ArchiveFormat::Iso
+            | ArchiveFormat::Cab
+            | ArchiveFormat::Wim
+            | ArchiveFormat::Rpm
+            | ArchiveFormat::Deb
+            | ArchiveFormat::Lzh
+            | ArchiveFormat::Arj
+            | ArchiveFormat::Cpio => {
                 let e = sevenz::inspect_with_sevenz_cli(archive_path, password)?;
                 (e, "UTF-8".to_string(), "内置 7-Zip 引擎".to_string())
             }
-            Err(err) => return Err(err),
-        },
-        ArchiveFormat::Tar
-        | ArchiveFormat::TarGz
-        | ArchiveFormat::TarBz2
-        | ArchiveFormat::TarXz
-        | ArchiveFormat::TarZst => {
-            let (e, enc) = native::inspect_tar(archive_path, format, override_encoding)?;
-            (e, enc, "Rust 原生引擎".to_string())
-        }
-        ArchiveFormat::Gz | ArchiveFormat::Bz2 | ArchiveFormat::Xz | ArchiveFormat::Zst => {
-            let (e, enc) = native::inspect_single_stream(archive_path)?;
-            (e, enc, "Rust 原生引擎".to_string())
-        }
-        ArchiveFormat::SevenZ => match native::inspect_sevenz_native(archive_path, password) {
-            Ok((e, enc)) => (e, enc, "Rust 原生引擎 (7z)".to_string()),
-            Err(QPackError::InvalidPassword) => return Err(QPackError::InvalidPassword),
-            Err(_) if sevenz::find_sevenz_binary().is_some() => {
-                let e = sevenz::inspect_with_sevenz_cli(archive_path, password)?;
-                (e, "UTF-8".to_string(), "内置 7-Zip 引擎".to_string())
+            ArchiveFormat::Unknown => {
+                return Err(QPackError::UnsupportedFormat(file_name));
             }
-            Err(err) => return Err(err),
-        },
-        ArchiveFormat::Dmg => {
-            #[cfg(target_os = "macos")]
-            {
-                let e = dmg::inspect_dmg_macos(archive_path)?;
-                (e, "UTF-8".to_string(), "macOS 原生 DMG 引擎".to_string())
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                let e = sevenz::inspect_with_sevenz_cli(archive_path, password)?;
-                (e, "UTF-8".to_string(), "内置 7-Zip 引擎".to_string())
-            }
-        }
-        ArchiveFormat::Rar
-        | ArchiveFormat::Iso
-        | ArchiveFormat::Cab
-        | ArchiveFormat::Wim
-        | ArchiveFormat::Rpm
-        | ArchiveFormat::Deb
-        | ArchiveFormat::Lzh
-        | ArchiveFormat::Arj
-        | ArchiveFormat::Cpio => {
-            let e = sevenz::inspect_with_sevenz_cli(archive_path, password)?;
-            (e, "UTF-8".to_string(), "内置 7-Zip 引擎".to_string())
-        }
-        ArchiveFormat::Unknown => {
-            return Err(QPackError::UnsupportedFormat(file_name));
         }
     };
 
@@ -228,6 +252,7 @@ pub fn check_extract_conflict(options: &ExtractOptions) -> QResult<ExtractConfli
         options.password.as_deref(),
     )?;
 
+    let archive_path = Path::new(&info.path);
     let has_selection = options
         .selected_paths
         .as_ref()
@@ -259,9 +284,6 @@ pub fn check_extract_conflict(options: &ExtractOptions) -> QResult<ExtractConfli
     let selection = smart::build_selection_set(&options.selected_paths);
     let mut first_conflict: Option<std::path::PathBuf> = None;
     for entry in &info.entries {
-        if smart::is_system_junk(&entry.path) {
-            continue;
-        }
         if !smart::matches_selection(&entry.path, &selection) {
             continue;
         }
@@ -304,6 +326,7 @@ pub fn extract_archive(
     control: TaskController,
     on_progress: ProgressCallback<'_>,
 ) -> QResult<ExtractResult> {
+    control.check_state()?;
     let archive_path = Path::new(&options.archive_path);
     if !archive_path.exists() {
         return Err(QPackError::NotFound(options.archive_path.clone()));
@@ -315,117 +338,63 @@ pub fn extract_archive(
         options.password.as_deref(),
     )?;
 
-    let has_selection = options
-        .selected_paths
-        .as_ref()
-        .map(|v| !v.is_empty())
-        .unwrap_or(false);
-
-    let mode = effective_extract_mode(options);
-    let (output_dir, created_subfolder) = smart::resolve_extract_output_dir_with_mode(
-        archive_path,
-        Path::new(&options.dest_dir),
-        &info.entries,
-        mode,
-        has_selection,
-    );
-
     let mut tracker = ProgressTracker::new(control, on_progress);
+    tracker.defer_finish();
+    tracker.checkpoint()?;
+    let result = transaction::extract(options, &info, &mut tracker)?;
+    tracker.commit_finish();
+    Ok(result)
+}
 
-    let mut result = match info.format {
-        ArchiveFormat::Zip => {
-            if info.engine.contains("7-Zip") {
-                sevenz::extract_with_sevenz_cli(archive_path, &output_dir, options, &mut tracker)
+/// 解压引擎只接收当前任务创建的空目录，不会直接写入最终目标。
+fn extract_staged(
+    info: &ArchiveInfo,
+    output_dir: &Path,
+    options: &ExtractOptions,
+    tracker: &mut ProgressTracker,
+) -> QResult<ExtractResult> {
+    let archive_path = Path::new(&info.path);
+    let cli = |tracker: &mut ProgressTracker| {
+        tracker.set_pausable(false)?;
+        sevenz::extract_with_sevenz_cli(archive_path, output_dir, options, tracker)
+    };
+    if info.engine.contains("7-Zip") {
+        return cli(tracker);
+    }
+    tracker.set_pausable(info.format != ArchiveFormat::Dmg)?;
+    match info.format {
+        ArchiveFormat::Zip | ArchiveFormat::SevenZ => {
+            let result = if info.format == ArchiveFormat::Zip {
+                native::extract_zip(archive_path, output_dir, options, tracker)
             } else {
-                match native::extract_zip(archive_path, &output_dir, options, &mut tracker) {
-                    Ok(r) => Ok(r),
-                    Err(e @ QPackError::InvalidPassword) | Err(e @ QPackError::Cancelled) => Err(e),
-                    Err(_) if sevenz::find_sevenz_binary().is_some() => {
-                        sevenz::extract_with_sevenz_cli(
-                            archive_path,
-                            &output_dir,
-                            options,
-                            &mut tracker,
-                        )
-                    }
-                    Err(e) => Err(e),
+                native::extract_sevenz_native(archive_path, output_dir, options, tracker)
+            };
+            // 仅引擎兼容性错误可回退，绝不把密码、取消、I/O 或路径错误当作兼容性错误。
+            match result {
+                Err(QPackError::ArchiveError(_)) if sevenz::find_sevenz_binary().is_some() => {
+                    tracker.checkpoint()?;
+                    fs::remove_dir_all(output_dir)?;
+                    fs::create_dir(output_dir)?;
+                    cli(tracker)
                 }
+                result => result,
             }
         }
         ArchiveFormat::Tar
         | ArchiveFormat::TarGz
         | ArchiveFormat::TarBz2
         | ArchiveFormat::TarXz
-        | ArchiveFormat::TarZst => native::extract_tar(
-            archive_path,
-            info.format,
-            &output_dir,
-            options,
-            &mut tracker,
-        ),
+        | ArchiveFormat::TarZst => {
+            native::extract_tar(archive_path, info.format, output_dir, options, tracker)
+        }
         ArchiveFormat::Gz | ArchiveFormat::Bz2 | ArchiveFormat::Xz | ArchiveFormat::Zst => {
-            native::extract_single_stream(
-                archive_path,
-                info.format,
-                &output_dir,
-                options,
-                &mut tracker,
-            )
+            native::extract_single_stream(archive_path, info.format, output_dir, options, tracker)
         }
-        ArchiveFormat::SevenZ => {
-            if info.engine.contains("7-Zip") {
-                sevenz::extract_with_sevenz_cli(archive_path, &output_dir, options, &mut tracker)
-            } else {
-                match native::extract_sevenz_native(archive_path, &output_dir, options, &mut tracker)
-                {
-                    Ok(r) => Ok(r),
-                    Err(e @ QPackError::InvalidPassword) | Err(e @ QPackError::Cancelled) => Err(e),
-                    Err(_) if sevenz::find_sevenz_binary().is_some() => {
-                        sevenz::extract_with_sevenz_cli(
-                            archive_path,
-                            &output_dir,
-                            options,
-                            &mut tracker,
-                        )
-                    }
-                    Err(e) => Err(e),
-                }
-            }
-        }
-        ArchiveFormat::Dmg => {
-            #[cfg(target_os = "macos")]
-            {
-                dmg::extract_dmg_macos(archive_path, &output_dir, options, &mut tracker)
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                sevenz::extract_with_sevenz_cli(archive_path, &output_dir, options, &mut tracker)
-            }
-        }
-        ArchiveFormat::Rar
-        | ArchiveFormat::Iso
-        | ArchiveFormat::Cab
-        | ArchiveFormat::Wim
-        | ArchiveFormat::Rpm
-        | ArchiveFormat::Deb
-        | ArchiveFormat::Lzh
-        | ArchiveFormat::Arj
-        | ArchiveFormat::Cpio => {
-            sevenz::extract_with_sevenz_cli(archive_path, &output_dir, options, &mut tracker)
-        }
-        ArchiveFormat::Unknown => Err(QPackError::UnsupportedFormat(info.file_name)),
-    }?;
-
-    let (primary_target, primary_target_is_dir) = smart::resolve_primary_target(
-        &output_dir,
-        created_subfolder,
-        &info.entries,
-        &options.selected_paths,
-    );
-    result.primary_target = primary_target;
-    result.primary_target_is_dir = primary_target_is_dir;
-
-    Ok(result)
+        #[cfg(target_os = "macos")]
+        ArchiveFormat::Dmg => dmg::extract_dmg_macos(archive_path, output_dir, options, tracker),
+        ArchiveFormat::Unknown => Err(QPackError::UnsupportedFormat(info.file_name.clone())),
+        _ => cli(tracker),
+    }
 }
 
 /// 统一入口：执行压缩
@@ -435,19 +404,11 @@ pub fn compress_files(
     on_progress: ProgressCallback<'_>,
 ) -> QResult<CompressResult> {
     let mut tracker = ProgressTracker::new(control, on_progress);
-    if options.format == crate::models::CompressFormat::Dmg {
-        #[cfg(target_os = "macos")]
-        {
-            return dmg::compress_dmg_macos(options, &mut tracker);
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            return Err(QPackError::UnsupportedFormat(
-                "仅 macOS 支持创建 DMG 磁盘映像".into(),
-            ));
-        }
-    }
-    native::compress_native(options, &mut tracker)
+    tracker.defer_finish();
+    tracker.checkpoint()?;
+    let result = transaction::compress(options, &mut tracker)?;
+    tracker.commit_finish();
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -550,6 +511,53 @@ mod tests {
     }
 
     #[test]
+    fn preview_nested_zip_by_index_and_password() {
+        use std::io::Write;
+        use zip::{write::SimpleFileOptions, AesMode, ZipWriter};
+
+        let work = temp_workspace("preview");
+        let path = work.join("完整安装包.zip");
+        let mut writer = ZipWriter::new(fs::File::create(&path).unwrap());
+        let options = SimpleFileOptions::default();
+        let name = "CovePanel 2.2.74/安装与试用说明.txt";
+        writer
+            .start_file("其他/安装与试用说明.txt", options)
+            .unwrap();
+        writer.write_all(b"another file").unwrap();
+        writer.start_file(name, options).unwrap();
+        writer.write_all("使用说明\n你好".as_bytes()).unwrap();
+        writer
+            .start_file(
+                "加密.txt",
+                options.with_aes_encryption(AesMode::Aes256, "test"),
+            )
+            .unwrap();
+        writer.write_all(b"encrypted").unwrap();
+        writer.start_file("empty.txt", options).unwrap();
+        writer.finish().unwrap();
+
+        let read = |name: &str, index, pwd: Option<&str>| {
+            preview::read_entry(&path, name, index, "UTF-8", pwd)
+        };
+        assert_eq!(read(name, 1, None).unwrap(), "使用说明\n你好".as_bytes());
+        assert!(read(name, 0, None).is_err());
+        assert!(matches!(
+            read("../非法路径", 1, None),
+            Err(QPackError::UnsafePath(_))
+        ));
+        for pwd in [None, Some("wrong")] {
+            assert!(matches!(
+                read("加密.txt", 2, pwd),
+                Err(QPackError::InvalidPassword)
+            ));
+        }
+        assert_eq!(read("加密.txt", 2, Some("test")).unwrap(), b"encrypted");
+        assert!(read("empty.txt", 3, None).unwrap().is_empty());
+        assert_eq!(fs::read_dir(&work).unwrap().count(), 1);
+        fs::remove_dir_all(work).unwrap();
+    }
+
+    #[test]
     fn test_roundtrip_zip_tar_zst_and_7z() {
         let work = temp_workspace("roundtrip");
         let src_dir = work.join("source");
@@ -579,6 +587,7 @@ mod tests {
                     password: None,
                     exclude_junk: true,
                     task_id: None,
+                    ..Default::default()
                 },
                 TaskController::noop(),
                 &mut noop,
@@ -593,6 +602,17 @@ mod tests {
                 "不应包含被过滤的 .DS_Store"
             );
 
+            let target = info.entries.iter().find(|e| e.name == "data.txt").unwrap();
+            let bytes = preview::read_entry(
+                &out_arc,
+                &target.path,
+                target.index,
+                &info.detected_encoding,
+                None,
+            )
+            .unwrap();
+            assert_eq!(bytes, b"rust + tauri", "预览 {filename} 中的单个文件");
+
             let extract_dir = work.join(format!("ext_{}", filename));
             let res = extract_archive(
                 &ExtractOptions {
@@ -605,6 +625,7 @@ mod tests {
                     overwrite: true,
                     extract_mode: Some(ExtractMode::Smart),
                     task_id: None,
+                    ..Default::default()
                 },
                 TaskController::noop(),
                 &mut noop,
@@ -638,6 +659,7 @@ mod tests {
                 password: Some("qpack-pass-123".into()),
                 exclude_junk: true,
                 task_id: None,
+                ..Default::default()
             },
             TaskController::noop(),
             &mut noop,
@@ -647,6 +669,20 @@ mod tests {
         // 加密 7z 可浏览目录并标记为已加密，但无密码或错密码解压应返回 InvalidPassword
         let info = inspect_archive(&out_7z, None, None).expect("应能读取加密 7z 的条目信息");
         assert!(info.is_encrypted, "加密 7z 应标记 is_encrypted = true");
+
+        let preview_secret = |password: Option<&str>| {
+            preview::read_entry(&out_7z, "secret.txt", 0, "UTF-8", password)
+        };
+        for password in [None, Some("wrong")] {
+            assert!(matches!(
+                preview_secret(password),
+                Err(QPackError::InvalidPassword)
+            ));
+        }
+        assert_eq!(
+            preview_secret(Some("qpack-pass-123")).unwrap(),
+            "绝密数据 QPack 7z AES-256".as_bytes()
+        );
 
         let ext_bad = work.join("out_bad");
         let err_no_pwd = extract_archive(
@@ -660,6 +696,7 @@ mod tests {
                 overwrite: true,
                 extract_mode: Some(ExtractMode::Here),
                 task_id: None,
+                ..Default::default()
             },
             TaskController::noop(),
             &mut noop,
@@ -682,6 +719,7 @@ mod tests {
                 overwrite: true,
                 extract_mode: Some(ExtractMode::Here),
                 task_id: None,
+                ..Default::default()
             },
             TaskController::noop(),
             &mut noop,
@@ -706,6 +744,7 @@ mod tests {
                 overwrite: true,
                 extract_mode: Some(ExtractMode::Here),
                 task_id: None,
+                ..Default::default()
             },
             TaskController::noop(),
             &mut noop,
@@ -740,6 +779,7 @@ mod tests {
                 password: None,
                 exclude_junk: true,
                 task_id: None,
+                ..Default::default()
             },
             control,
             &mut noop,
@@ -771,6 +811,7 @@ mod tests {
                 password: None,
                 exclude_junk: true,
                 task_id: None,
+                ..Default::default()
             },
             TaskController::noop(),
             &mut noop,
@@ -781,7 +822,15 @@ mod tests {
 
         let info = inspect_archive(&out_dmg, None, None).expect("macOS 原生 DMG 解析应成功");
         assert!(info.engine.contains("macOS 原生 DMG"));
-        assert!(info.entries.iter().any(|e| e.name == "readme.txt"));
+        let entry = info
+            .entries
+            .iter()
+            .find(|e| e.name == "readme.txt")
+            .unwrap();
+        assert_eq!(
+            preview::read_entry(&out_dmg, &entry.path, entry.index, "UTF-8", None).unwrap(),
+            b"hello dmg native!"
+        );
 
         let ext_dir = work.join("extracted");
         let res = extract_archive(
@@ -795,6 +844,7 @@ mod tests {
                 overwrite: true,
                 extract_mode: Some(ExtractMode::Smart),
                 task_id: None,
+                ..Default::default()
             },
             TaskController::noop(),
             &mut noop,

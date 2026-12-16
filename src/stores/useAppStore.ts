@@ -120,6 +120,7 @@ export const useAppStore = create<AppState>((set) => ({
       return {
         activeTask: {
           ...state.activeTask,
+          canPause: progress.canPause ?? false,
           status: progress.paused ? "paused" : "running",
           progress,
         },

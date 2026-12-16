@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Lock, X } from "lucide-react";
 
 interface PasswordModalProps {
@@ -15,6 +15,18 @@ export function PasswordModal({
   onConfirm,
 }: PasswordModalProps) {
   const [password, setPassword] = useState("");
+  const form = useRef<HTMLFormElement>(null);
+
+  // 预览和 PDF 共用密码框。移除输入框后，WebKit 会把焦点交给页面。
+  useEffect(() => {
+    const dialog = form.current?.closest("dialog");
+    if (!open || !dialog) return;
+    return () => {
+      if (dialog.open && dialog.isConnected && !dialog.contains(document.activeElement)) {
+        dialog.querySelector<HTMLButtonElement>("header button:not(:disabled)")?.focus({ preventScroll: true });
+      }
+    };
+  }, [open]);
 
   if (!open) return null;
 
@@ -28,6 +40,7 @@ export function PasswordModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs">
       <form
+        ref={form}
         onSubmit={submit}
         className="w-full max-w-sm overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-950"
       >

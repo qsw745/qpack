@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open } from "@tauri-apps/plugin-dialog";
-import { openPath } from "@tauri-apps/plugin-opener";
+import { confirm, open } from "@tauri-apps/plugin-dialog";
 import {
   AlertCircle,
   CheckCircle2,
+  ShieldCheck, ListChecks, Info,
   ChevronDown,
   Folder,
   FolderOpen,
@@ -26,7 +26,10 @@ import { PasswordModal } from "./components/PasswordModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { TaskProgressDialog } from "./components/TaskProgressDialog";
 import { UpdateBanner } from "./components/UpdateBanner";
-import { api, basename, dirname, formatBytes } from "./lib/api";
+import { useArchiveTasks, initialProgress as createInitialProgress, taskId as generateTaskId } from "./hooks/useArchiveTasks";
+import { FORMATS, collidingInputs, distinctArchives, type ConflictChoice } from "./lib/jobs";
+import { ArchiveProperties, BatchChoice, BatchDialog } from "./components/BatchDialog";
+import { api, basename, dirname, formatBytes, errorCode, errorMessage } from "./lib/api";
 import { useAppStore } from "./stores/useAppStore";
 import type {
   CompressFormat,
@@ -45,39 +48,6 @@ const ENCODING_OPTIONS = [
   { value: "shift_jis", label: "日文 (Shift-JIS)" },
   { value: "euc-kr", label: "韩文 (EUC-KR)" },
 ];
-
-type ConflictChoice = "rename" | "overwrite" | "skip" | "cancel";
-
-function createInitialProgress(
-  taskId: string,
-  kind: "extract" | "compress",
-  currentFile = "正在准备..."
-): TaskProgress {
-  return {
-    taskId,
-    kind,
-    currentFile,
-    processedItems: 0,
-    totalItems: 0,
-    processedBytes: 0,
-    totalBytes: 0,
-    currentFileBytes: 0,
-    currentFileTotalBytes: 0,
-    currentFilePercent: 0,
-    percent: 0,
-    elapsedMs: 0,
-    speedBps: 0,
-    paused: false,
-    done: false,
-  };
-}
-
-function generateTaskId(): string {
-  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
-    return crypto.randomUUID();
-  }
-  return `task-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-}
 
 export default function App() {
   const archive = useAppStore((s) => s.archive);
@@ -116,8 +86,13 @@ export default function App() {
   } | null>(null);
 
   // Promise 化冲突确认弹窗
+  const [properties, setProperties] = useState(false);
+  const [pending, setPending] = useState<string[] | null>(null);
+  const rememberRef = useRef(false);
+  const remembered = useRef<ConflictChoice | null>(null);
   const [conflictPrompt, setConflictPrompt] = useState<{
     open: boolean;
+    batch: boolean;
     conflictPath: string;
     suggestedRenameDir: string;
     resolve: (choice: ConflictChoice) => void;
@@ -130,18 +105,26 @@ export default function App() {
   }, []);
 
   const requestConflictChoice = useCallback(
-    (conflict: ExtractConflictInfo): Promise<ConflictChoice> => {
+    (conflict: ExtractConflictInfo, batch: boolean): Promise<ConflictChoice> => {
       return new Promise((resolve) => {
+        rememberRef.current = false;
         setConflictPrompt({
+          batch,
           open: true,
           conflictPath: conflict.conflictPath,
           suggestedRenameDir: conflict.suggestedRenameDir,
-          resolve,
+          resolve: (choice) => {
+            if (batch && rememberRef.current && choice !== "cancel") remembered.current = choice;
+            resolve(choice);
+          },
         });
       });
     },
     []
   );
+
+  const queue = useArchiveTasks({requestPassword, requestConflictChoice, remembered});
+  const {single: runExtractOne, startMany, record, running} = queue;
 
   // 点击外部关闭顶栏解压模式下拉菜单
   useEffect(() => {
@@ -202,10 +185,11 @@ export default function App() {
       setLoading(true);
       try {
         const info = await api.inspectArchive(path, enc, pwd);
-        setArchive(info);
+        const current = useAppStore.getState().archive;
+        setArchive(current?.path === info.path && current.originPath ? {...info, originPath:current.originPath} : info);
       } catch (err) {
-        const msg = String(err);
-        if (msg.includes("密码")) {
+        const msg = errorMessage(err);
+        if (errorCode(err) === "password_required") {
           setLoading(false);
           const inputPwd = await requestPassword(
             "该压缩包目录已加密，请输入密码以查看内容"
@@ -227,33 +211,55 @@ export default function App() {
   const handleDroppedPaths = useCallback(
     async (paths: string[]) => {
       if (paths.length === 0) return;
-      if (paths.length === 1) {
-        try {
-          const isArc = await api.isSupportedArchive(paths[0]);
-          if (isArc) {
-            setEncodingOverride("auto");
-            await loadArchive(paths[0], "auto");
-            return;
-          }
-        } catch {
-          // fallback to compress modal
-        }
+      const state = useAppStore.getState();
+      if (running.current || state.activeTask || state.loading) return;
+      if ((await Promise.all(paths.map(p=>api.isSupportedArchive(p).catch(()=>false)))).every(Boolean)) {
+        const entries = await distinctArchives(paths,api.inspectVolumes);
+        if (entries.length === 1) {
+          setEncodingOverride("auto");
+          await loadArchive(entries[0], "auto");
+        } else setPending(paths);
+        return;
       }
       openCompressModal(paths);
     },
-    [loadArchive, openCompressModal, setEncodingOverride]
+    [loadArchive, openCompressModal, setEncodingOverride, running]
   );
 
   // 执行压缩任务（弹出 Bandizip 风格双进度条弹窗，完成后按偏好自动定位并高亮选中压缩包）
   const executeCompressNow = useCallback(
     async (options: CompressOptions, standaloneWindow: boolean) => {
       const cfg = useAppStore.getState().settings;
+      if (running.current || useAppStore.getState().activeTask) return;
       const taskId = generateTaskId();
+      const job = {id:taskId, path:options.outputPath, destDir:dirname(options.outputPath), kind:"compress",mode:"here"} as const;
+      running.current = true;
+      try {
+        if (collidingInputs(options.inputPaths)) {
+          if (!await confirm("所选项目里有同名文件或文件夹。要为它们自动添加序号吗？", {
+            title:"打包同名项目", okLabel:"自动重命名",cancelLabel:"取消"
+          })) { if(standaloneWindow) await getCurrentWindow().close(); return; }
+          options = {...options,autoRename:true};
+        }
+        if (!options.volumeSize && await api.checkCompressTarget(options.outputPath)) {
+          if (!await confirm("目标已存在，确认成功写入后替换此文件？\n"+options.outputPath,{
+            title:"替换压缩包",okLabel:"替换", cancelLabel:"取消",kind:"warning"
+          })) { if(standaloneWindow) await getCurrentWindow().close(); return; }
+          options = {...options,overwrite:true};
+        }
+      } catch (err) {
+        if(standaloneWindow) {await api.switchToMainWindow(); setStandaloneMode(false);}
+        showToast({type:"error",title:"无法创建压缩包",detail:errorMessage(err)});
+        return;
+      } finally {
+        running.current = false;
+      }
       const outTitle = basename(options.outputPath) || "archive";
 
       startTask({
         taskId,
         kind: "compress",
+        canPause: false,
         title: outTitle,
         archivePath: options.outputPath,
         destDir: dirname(options.outputPath),
@@ -286,7 +292,8 @@ export default function App() {
           res.archiveBytes
         )}${savedPct > 0 ? `（省 ${savedPct}%）` : ""} · 耗时 ${(
           res.elapsedMs / 1000
-        ).toFixed(2)}s`;
+        ).toFixed(2)} 秒` + (options.volumeSize ? ` · ${res.outputPaths.length} 卷` : "") + (options.verify ? " · 校验通过" : "");
+        record({...job, status:"completed", output:res.outputPath, message:summary});
 
         patchActiveTask({
           status: "completed",
@@ -334,224 +341,17 @@ export default function App() {
           }
         }
       } catch (err) {
-        const msg = String(err);
-        if (msg.includes("取消")) {
+        const msg = errorMessage(err);
+        if (errorCode(err) === "cancelled") {
+          record({...job,status:"cancelled"});
           patchActiveTask({ status: "cancelled" });
         } else {
+          record({...job,status:"error",message:msg});
           patchActiveTask({ status: "error", errorMessage: msg });
         }
       }
     },
-    [clearActiveTask, patchActiveTask, showToast, startTask]
-  );
-
-  // 执行单个压缩包解压（支持冲突检测、密码重试、回收站清理、智能定位与自动关闭）
-  const runExtractOne = useCallback(
-    async (params: {
-      archivePath: string;
-      destDir: string;
-      mode: ExtractMode;
-      selectedPaths?: string[];
-      standaloneWindow: boolean;
-      isLastInBatch?: boolean;
-      initialPassword?: string;
-    }): Promise<"completed" | "cancelled" | "error"> => {
-      const {
-        archivePath,
-        selectedPaths: selPaths,
-        standaloneWindow,
-        isLastInBatch = true,
-      } = params;
-
-      let destDir = params.destDir;
-      let mode: ExtractMode = params.mode;
-      let overwrite = true;
-      let password = params.initialPassword;
-      const enc = useAppStore.getState().encodingOverride;
-
-      // 1. 冲突检测（加密包会在下一步触发密码输入）
-      try {
-        const conflict = await api.checkExtractConflict({
-          archivePath,
-          destDir,
-          smartExtract: mode === "smart",
-          extractMode: mode,
-          password,
-          encoding: enc,
-          selectedPaths: selPaths,
-          overwrite: true,
-        });
-
-        if (conflict.hasConflict) {
-          const choice = await requestConflictChoice(conflict);
-          if (choice === "cancel") {
-            return "cancelled";
-          }
-          if (choice === "rename") {
-            destDir = conflict.suggestedRenameDir;
-            mode = "here";
-            overwrite = true;
-          } else if (choice === "overwrite") {
-            overwrite = true;
-          } else if (choice === "skip") {
-            overwrite = false;
-          }
-        }
-      } catch {
-        // 例如 7z 文件头加密时 conflict check 会抛密码错，直接进入解压流程弹密码框
-      }
-
-      // 2. 循环执行解压（若需要密码则提示输入并重试）
-      while (true) {
-        const cfg = useAppStore.getState().settings;
-        const taskId = generateTaskId();
-        const title = basename(archivePath) || "archive";
-
-        startTask({
-          taskId,
-          kind: "extract",
-          title,
-          archivePath,
-          destDir,
-          standaloneWindow,
-          status: "running",
-          progress: createInitialProgress(taskId, "extract", "正在读取压缩包..."),
-          openFolderAfterDone: cfg.openFolderAfterExtract,
-          autoCloseAfterDone: cfg.autoCloseProgressWindow,
-          deleteSourceAfterExtract: false,
-        });
-
-        try {
-          const res = await api.extractArchive({
-            archivePath,
-            destDir,
-            smartExtract: mode === "smart",
-            extractMode: mode,
-            password,
-            encoding: enc,
-            selectedPaths: selPaths,
-            overwrite,
-            taskId,
-          });
-
-          const latest = useAppStore.getState().activeTask;
-          const shouldOpen =
-            latest?.openFolderAfterDone ?? cfg.openFolderAfterExtract;
-          const shouldAutoClose =
-            latest?.autoCloseAfterDone ?? cfg.autoCloseProgressWindow;
-          const shouldTrash = latest?.deleteSourceAfterExtract ?? false;
-
-          // 解压成功后若用户勾选“删除原压缩包”，移入系统回收站/废纸篓
-          if (shouldTrash) {
-            await api.trashPaths([archivePath]).catch(() => {});
-          }
-
-          const targetPath = res.primaryTarget || res.outputDir;
-          const targetIsDir = res.primaryTarget
-            ? Boolean(res.primaryTargetIsDir)
-            : true;
-
-          const summary = `已解压 ${res.extractedFiles} 个文件${
-            res.totalBytes > 0 ? ` · ${formatBytes(res.totalBytes)}` : ""
-          } · 耗时 ${(res.elapsedMs / 1000).toFixed(2)}s`;
-
-          patchActiveTask({
-            status: "completed",
-            destDir: res.outputDir,
-            primaryTarget: targetPath,
-            primaryTargetIsDir: targetIsDir,
-            extractedFiles: res.extractedFiles,
-            elapsedMs: res.elapsedMs,
-            summary,
-            progress: {
-              ...(latest?.progress ?? createInitialProgress(taskId, "extract")),
-              currentFile:
-                latest?.progress.currentFile &&
-                latest.progress.currentFile !== "正在读取压缩包..."
-                  ? latest.progress.currentFile
-                  : title,
-              processedItems: Math.max(
-                res.extractedFiles,
-                latest?.progress.totalItems ?? 0
-              ),
-              totalItems: Math.max(
-                res.extractedFiles,
-                latest?.progress.totalItems ?? 1
-              ),
-              processedBytes: Math.max(
-                res.totalBytes,
-                latest?.progress.totalBytes ?? 0
-              ),
-              totalBytes: Math.max(
-                res.totalBytes,
-                latest?.progress.totalBytes ?? 0
-              ),
-              currentFilePercent: 100,
-              percent: 100,
-              elapsedMs: res.elapsedMs,
-              paused: false,
-              done: true,
-            },
-          });
-
-          // 批量解压仅在最后一个完成后定位，避免连弹多个资源管理器窗口
-          if (shouldOpen && isLastInBatch) {
-            if (targetIsDir) {
-              api.openOutputDirectory(targetPath).catch(() => {});
-            } else {
-              api.revealInFileManager(targetPath).catch(() => {});
-            }
-          }
-
-          if (shouldAutoClose && isLastInBatch) {
-            await new Promise((r) => setTimeout(r, 380));
-            if (standaloneWindow) {
-              await getCurrentWindow().close().catch(() => {});
-            } else {
-              clearActiveTask();
-              showToast({
-                type: "success",
-                title: `解压完成（共 ${res.extractedFiles} 个文件）`,
-                detail: `已解压至 ${targetPath}`,
-                actionPath: targetPath,
-                actionReveal: !targetIsDir,
-              });
-            }
-          }
-
-          return "completed";
-        } catch (err) {
-          const msg = String(err);
-          if (msg.includes("密码")) {
-            clearActiveTask();
-            const inputPwd = await requestPassword(
-              password
-                ? `密码错误，请重新输入 ${title} 的解压密码`
-                : `${title} 已加密，请输入解压密码`
-            );
-            if (!inputPwd) {
-              return "cancelled";
-            }
-            password = inputPwd;
-            continue;
-          }
-          if (msg.includes("取消")) {
-            patchActiveTask({ status: "cancelled" });
-            return "cancelled";
-          }
-          patchActiveTask({ status: "error", errorMessage: msg });
-          return "error";
-        }
-      }
-    },
-    [
-      clearActiveTask,
-      patchActiveTask,
-      requestConflictChoice,
-      requestPassword,
-      showToast,
-      startTask,
-    ]
+    [clearActiveTask, patchActiveTask, showToast, startTask, record, running, setStandaloneMode]
   );
 
   // 快捷压缩（右键菜单 / 访达快速操作触发）
@@ -583,12 +383,19 @@ export default function App() {
     async (payload: PendingLaunchPayload) => {
       if (!payload || !payload.paths || payload.paths.length === 0) return;
 
+      if (running.current || useAppStore.getState().activeTask) {
+        showToast({type:"info",title:"请等待当前任务结束后再打开"});
+        return;
+      }
       const isStandalone = Boolean(payload.standalone);
       if (isStandalone) {
         setStandaloneMode(true);
       }
 
       switch (payload.mode) {
+        case "test":
+          await startMany(payload.paths, "here", null, "test", isStandalone);
+          return;
         case "compress-dialog": {
           openCompressModal(payload.paths);
           return;
@@ -645,26 +452,7 @@ export default function App() {
             mode = "smart";
           }
 
-          for (let i = 0; i < validArchives.length; i++) {
-            const arc = validArchives[i];
-            const isLast = i === validArchives.length - 1;
-            const status = await runExtractOne({
-              archivePath: arc,
-              destDir: fixedDest || dirname(arc),
-              mode,
-              standaloneWindow: isStandalone,
-              isLastInBatch: isLast,
-            });
-            if (status !== "completed") {
-              if (status === "cancelled" && isStandalone && !useAppStore.getState().activeTask) {
-                await getCurrentWindow().close().catch(() => {});
-              }
-              break;
-            }
-            if (!isLast) {
-              await new Promise((r) => setTimeout(r, 150));
-            }
-          }
+          await startMany(validArchives, mode, fixedDest, "extract", isStandalone, false);
           return;
         }
         case "open":
@@ -676,7 +464,7 @@ export default function App() {
     [
       handleDroppedPaths,
       openCompressModal,
-      runExtractOne,
+      startMany, running, showToast,
       runQuickCompress,
       setStandaloneMode,
     ]
@@ -748,40 +536,31 @@ export default function App() {
     };
   }, [handleLaunchPayload, openCompressModal, setSettings]);
 
-  const handlePickArchive = async () => {
+  const handlePickArchive = async (forceBatch = false) => {
     const picked = await open({
-      multiple: false,
-      title: "选择要打开的压缩包",
-      filters: [
-        {
-          name: "压缩包",
-          extensions: [
-            "zip",
-            "7z",
-            "rar",
-            "tar",
-            "gz",
-            "tgz",
-            "bz2",
-            "xz",
-            "zst",
-            "iso",
-            "cab",
-            "dmg",
-            "wim",
-            "rpm",
-            "deb",
-            "lzh",
-            "arj",
-            "cpio",
-          ],
-        },
-      ],
+      multiple: true, title: "选择压缩包",
+      filters: [{name:"压缩包", extensions:FORMATS},{name:"所有文件",extensions:["*"]}]
     });
-    if (typeof picked === "string") {
-      setEncodingOverride("auto");
-      await loadArchive(picked, "auto");
+    if (!picked) return;
+    const paths = Array.isArray(picked) ? picked : [picked];
+    if (forceBatch) {
+      queue.setVisible(false);
+      setPending(paths);
+    } else await handleDroppedPaths(paths);
+  };
+
+  const selectBatch = async (choice: "here" | "subfolder" | "combine" | "test") => {
+    if (!pending) return;
+    const paths = pending;
+    if (choice === "combine") {
+      setPending(null);
+      openCompressModal(paths);
+      return;
     }
+    const dest = choice === "here" ? await open({directory:true, multiple:false,title:"选择共同解压目录"}) : null;
+    if (choice === "here" && !dest) return;
+    setPending(null);
+    await startMany(paths, choice === "subfolder" ? "subfolder" : "here", dest, choice === "test" ? "test" : "extract");
   };
 
   // 主界面中触发各类解压
@@ -790,53 +569,29 @@ export default function App() {
     setExtractMenuOpen(false);
     await runExtractOne({
       archivePath: archive.path,
-      destDir: dirname(archive.path),
+      destDir: dirname(archive.originPath ?? archive.path),
       mode,
       standaloneWindow: false,
     });
   };
 
-  const handleExtractToFolder = async (onlySelected: boolean) => {
+  const handleExtractToFolder = async (paths?: string[]) => {
     if (!archive) return;
     setExtractMenuOpen(false);
     const dest = await open({
       directory: true,
       multiple: false,
-      defaultPath: dirname(archive.path),
-      title: onlySelected ? "选择选中文件的解压目录" : "选择解压目标目录",
+      defaultPath: dirname(archive.originPath ?? archive.path),
+      title: paths ? "选择选中文件的解压目录" : "选择解压目标目录",
     });
     if (typeof dest === "string") {
       await runExtractOne({
         archivePath: archive.path,
         destDir: dest,
-        mode: onlySelected ? "here" : "smart",
-        selectedPaths: onlySelected ? Array.from(selectedPaths) : undefined,
+        mode: paths ? "here" : "smart",
+        selectedPaths: paths,
         standaloneWindow: false,
       });
-    }
-  };
-
-  // 快速预览单个文件
-  const handlePreviewFile = async (entryPath: string, password?: string) => {
-    if (!archive) return;
-    try {
-      const tempFile = await api.previewEntry(
-        archive.path,
-        entryPath,
-        password,
-        encodingOverride
-      );
-      await openPath(tempFile);
-    } catch (err) {
-      const msg = String(err);
-      if (msg.includes("密码")) {
-        const inputPwd = await requestPassword("文件已加密，请输入密码以预览");
-        if (inputPwd) {
-          await handlePreviewFile(entryPath, inputPwd);
-        }
-      } else {
-        showToast({ type: "error", title: "预览失败", detail: msg });
-      }
     }
   };
 
@@ -881,7 +636,7 @@ export default function App() {
   // 渲染通用辅助弹窗（密码框、冲突确认框）
   const renderSharedModals = () => (
     <>
-      <PasswordModal
+      {passwordPrompt && <PasswordModal
         open={Boolean(passwordPrompt?.open)}
         title={passwordPrompt?.title ?? ""}
         onCancel={() => {
@@ -894,7 +649,7 @@ export default function App() {
           setPasswordPrompt(null);
           resolve?.(pwd);
         }}
-      />
+      />}
 
       {conflictPrompt?.open && (
         <div
@@ -932,7 +687,7 @@ export default function App() {
                 onClick={() => {
                   const resolve = conflictPrompt.resolve;
                   setConflictPrompt(null);
-                  resolve("rename");
+                  resolve("folder");
                 }}
                 className="w-full cursor-pointer rounded-xl bg-blue-600 px-3.5 py-2 text-left text-xs font-medium text-white transition hover:bg-blue-700"
               >
@@ -942,7 +697,12 @@ export default function App() {
                 </span>
               </button>
 
-              <div className="grid grid-cols-2 gap-2">
+              {conflictPrompt.batch && <label className="flex cursor-pointer items-center gap-2 py-1 text-xs">
+                <input type="checkbox" onChange={e=>{ rememberRef.current=e.currentTarget.checked; }}/>对本批其余冲突沿用此选择
+              </label>}
+              <div className="grid grid-cols-3 gap-2">
+                <button type="button" className="cursor-pointer rounded-xl border border-zinc-200 px-2 py-2 text-xs hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
+                  onClick={()=>{setConflictPrompt(null);conflictPrompt.resolve("rename");}}>自动重命名</button>
                 <button
                   type="button"
                   onClick={() => {
@@ -1025,7 +785,7 @@ export default function App() {
               alt="QPack"
               className="h-7 w-7 object-contain"
             />
-            <span className="text-sm font-semibold tracking-tight">QPack</span>
+            <span className="text-sm font-semibold tracking-tight max-[890px]:hidden">QPack</span>
           </button>
 
           {archive && (
@@ -1047,7 +807,7 @@ export default function App() {
         </div>
 
         {/* 右侧操作区 */}
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2 max-[860px]:gap-1">
           {archive ? (
             <>
               {/* 编码切换（防乱码） */}
@@ -1057,7 +817,7 @@ export default function App() {
                   value={encodingOverride}
                   onChange={(e) => handleEncodingChange(e.target.value)}
                   title={`当前识别编码：${archive.detectedEncoding}`}
-                  className="h-8 cursor-pointer appearance-none rounded-lg border border-zinc-200 bg-white pr-6 pl-7 text-xs text-zinc-700 outline-none hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                  className="h-8 max-[870px]:w-24 cursor-pointer appearance-none rounded-lg border border-zinc-200 bg-white pr-6 pl-7 text-xs text-zinc-700 outline-none hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
                 >
                   {ENCODING_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -1072,27 +832,31 @@ export default function App() {
               {selectedPaths.size > 0 && (
                 <button
                   type="button"
-                  onClick={() => handleExtractToFolder(true)}
+                  onClick={() => handleExtractToFolder(Array.from(selectedPaths))}
                   className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-medium text-blue-700 transition hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-300"
                 >
                   <FolderOutput className="h-3.5 w-3.5" />
-                  解压选中 ({selectedPaths.size})
+                  <span><span className="max-[840px]:hidden">解压选中 </span>({selectedPaths.size})</span>
                 </button>
               )}
 
               <button
                 type="button"
-                onClick={() => openCompressModal([archive.path])}
-                title="将该压缩包/DMG 文件重新打包压缩为 ZIP / 7Z 等格式"
+                onClick={() => startMany([archive.path], "here", null, "test")}
+                title="测试压缩包完整性"
                 className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
               >
-                <FolderPlus className="h-3.5 w-3.5" />
-                打包此文件
+                <ShieldCheck className="h-3.5 w-3.5" />
+                测试
+              </button>
+              <button type="button" aria-label="压缩包属性" title="压缩包属性" onClick={()=>setProperties(true)}
+                className="cursor-pointer rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800">
+                <Info size={16}/>
               </button>
 
               <button
                 type="button"
-                onClick={() => handleExtractToFolder(false)}
+                onClick={() => handleExtractToFolder()}
                 className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
               >
                 <FolderOpen className="h-3.5 w-3.5" />
@@ -1165,12 +929,16 @@ export default function App() {
                     <button
                       type="button"
                       role="menuitem"
-                      onClick={() => handleExtractToFolder(false)}
+                      onClick={() => handleExtractToFolder()}
                       className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800"
                     >
                       <FolderOutput className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
                       <span>解压到其他文件夹...</span>
                     </button>
+                    {!archive.originPath && <button role="menuitem" className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                      onClick={()=>{setExtractMenuOpen(false);openCompressModal([archive.path]);}}>
+                      <FolderPlus size={14}/>打包此文件
+                    </button>}
                   </div>
                 )}
               </div>
@@ -1179,7 +947,7 @@ export default function App() {
             <>
               <button
                 type="button"
-                onClick={handlePickArchive}
+                onClick={()=>handlePickArchive()}
                 className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
               >
                 <PackageOpen className="h-3.5 w-3.5" />
@@ -1196,6 +964,10 @@ export default function App() {
             </>
           )}
 
+          <button type="button" onClick={()=>queue.setVisible(true)} title="批量任务" aria-label="批量任务"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg px-1.5 text-xs font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800">
+            <ListChecks size={16}/><span className={archive ? "max-[1050px]:hidden":""}>批量任务</span>
+          </button>
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
@@ -1219,17 +991,17 @@ export default function App() {
           </div>
         ) : archive ? (
           <ArchiveBrowser
-            onPreviewFile={(p) => handlePreviewFile(p)}
-            onExtractSelected={() => handleExtractToFolder(true)}
+            onExtractFile={(path) => handleExtractToFolder([path])}
+            onExtractSelected={() => handleExtractToFolder(Array.from(selectedPaths))}
             onSmartExtractAll={() => handleExtractFromBrowser("smart")}
             onExtractHereAll={() => handleExtractFromBrowser("here")}
             onExtractSubfolderAll={() => handleExtractFromBrowser("subfolder")}
-            onExtractAllToFolder={() => handleExtractToFolder(false)}
+            onExtractAllToFolder={() => handleExtractToFolder()}
           />
         ) : (
           <DropZoneHome
             isDragging={isDragging}
-            onPickArchive={handlePickArchive}
+            onPickArchive={()=>handlePickArchive()}
             onStartCompress={() => openCompressModal([])}
           />
         )}
@@ -1247,7 +1019,7 @@ export default function App() {
       </main>
 
       {/* Bandizip 风格双进度条任务窗口 */}
-      {activeTask && (
+      {activeTask && !activeTask.batch && (
         <TaskProgressDialog
           onClose={handleCloseProgressDialog}
           onBrowseArchive={handleBrowseArchiveFromProgress}
@@ -1307,6 +1079,10 @@ export default function App() {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
       />
+      {queue.visible && <BatchDialog jobs={queue.jobs} history={queue.history} busy={queue.busy} active={activeTask}
+        close={()=>queue.setVisible(false)} retry={queue.retry} cancel={queue.cancel} add={()=>handlePickArchive(true)} />}
+      {pending && <BatchChoice paths={pending} close={()=>setPending(null)} select={selectBatch}/>}
+      {properties && archive && <ArchiveProperties archive={archive} close={()=>setProperties(false)}/>}
       {renderSharedModals()}
     </div>
   );

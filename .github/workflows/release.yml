@@ -1,9 +1,7 @@
 name: Release QPack (macOS & Windows + SignPath)
 
 on:
-  push:
-    tags:
-      - "v*"
+  # 正式包在本地构建，发布标签不自动启动云端任务。
   workflow_dispatch:
     inputs:
       tag_name:

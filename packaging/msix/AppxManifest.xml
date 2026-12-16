@@ -13,7 +13,7 @@
     Name="qsw745.QPack"
     Publisher="CN=596AC5F4-8655-4DA2-87BB-7EE74B603B55"
     Version="__VERSION_4__"
-    ProcessorArchitecture="x64" />
+    ProcessorArchitecture="__ARCH__" />
 
   <Properties>
     <DisplayName>QPack</DisplayName>
@@ -37,7 +37,7 @@
       EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements
         DisplayName="QPack"
-        Description="极简、高性能、跨平台解压缩工具（仿 Bandizip 进度窗、智能防套娃、中文防乱码、内置双引擎全格式）"
+        Description="极简、高性能、跨平台解压缩工具（批量解压、分卷、文件预览与压缩包完整性测试）"
         BackgroundColor="transparent"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png">
@@ -75,6 +75,15 @@
               <uap:FileType>.lha</uap:FileType>
               <uap:FileType>.arj</uap:FileType>
               <uap:FileType>.cpio</uap:FileType>
+              <uap:FileType>.tbz</uap:FileType>
+              <uap:FileType>.zstd</uap:FileType>
+              <uap:FileType>.jar</uap:FileType>
+              <uap:FileType>.apk</uap:FileType>
+              <uap:FileType>.ipa</uap:FileType>
+              <uap:FileType>.epub</uap:FileType>
+              <uap:FileType>.cbz</uap:FileType>
+              <uap:FileType>.z01</uap:FileType>
+              <uap:FileType>.r00</uap:FileType>
             </uap:SupportedFileTypes>
           </uap:FileTypeAssociation>
         </uap:Extension>
@@ -87,10 +96,6 @@
                 Id="8b6a9c10-5e42-4d31-9a77-2c6f814e3a01"
                 Path="qpack_shell_ext.dll"
                 ThreadingModel="STA" />
-              <com:Class
-                Id="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02"
-                Path="qpack_shell_ext.dll"
-                ThreadingModel="STA" />
             </com:SurrogateServer>
           </com:ComServer>
         </com:Extension>
@@ -99,73 +104,10 @@
         <desktop4:Extension Category="windows.fileExplorerContextMenus">
           <desktop4:FileExplorerContextMenus>
             <desktop5:ItemType Type="*">
-              <desktop5:Verb Id="QPackCompressFile" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a01" />
+              <desktop5:Verb Id="QPackMenu" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a01" />
             </desktop5:ItemType>
             <desktop5:ItemType Type="Directory">
-              <desktop5:Verb Id="QPackCompressDir" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a01" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".zip">
-              <desktop5:Verb Id="QPackExtractZip" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".7z">
-              <desktop5:Verb Id="QPackExtract7z" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".rar">
-              <desktop5:Verb Id="QPackExtractRar" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".tar">
-              <desktop5:Verb Id="QPackExtractTar" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".gz">
-              <desktop5:Verb Id="QPackExtractGz" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".tgz">
-              <desktop5:Verb Id="QPackExtractTgz" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".bz2">
-              <desktop5:Verb Id="QPackExtractBz2" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".tbz2">
-              <desktop5:Verb Id="QPackExtractTbz2" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".xz">
-              <desktop5:Verb Id="QPackExtractXz" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".txz">
-              <desktop5:Verb Id="QPackExtractTxz" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".zst">
-              <desktop5:Verb Id="QPackExtractZst" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".tzst">
-              <desktop5:Verb Id="QPackExtractTzst" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".iso">
-              <desktop5:Verb Id="QPackExtractIso" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".cab">
-              <desktop5:Verb Id="QPackExtractCab" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".dmg">
-              <desktop5:Verb Id="QPackExtractDmg" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".wim">
-              <desktop5:Verb Id="QPackExtractWim" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".rpm">
-              <desktop5:Verb Id="QPackExtractRpm" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".deb">
-              <desktop5:Verb Id="QPackExtractDeb" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".lzh">
-              <desktop5:Verb Id="QPackExtractLzh" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".arj">
-              <desktop5:Verb Id="QPackExtractArj" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02" />
-            </desktop5:ItemType>
-            <desktop5:ItemType Type=".cpio">
-              <desktop5:Verb Id="QPackExtractCpio" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a02" />
+              <desktop5:Verb Id="QPackMenu" Clsid="8b6a9c10-5e42-4d31-9a77-2c6f814e3a01" />
             </desktop5:ItemType>
           </desktop4:FileExplorerContextMenus>
         </desktop4:Extension>

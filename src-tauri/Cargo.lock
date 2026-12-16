@@ -1287,6 +1287,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fs2"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9564fc758e15025b46aa6643b1b77d047d1a56a1aea6e01002ac0c7026876213"
+dependencies = [
+ "libc",
+ "winapi",
+]
+
+[[package]]
 name = "futures-channel"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3262,16 +3272,19 @@ checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
 name = "qpack"
-version = "0.1.9"
+version = "0.2.0"
 dependencies = [
  "bzip2",
  "chardetng",
  "chrono",
  "encoding_rs",
+ "filetime",
  "flate2",
+ "fs2",
  "serde",
  "serde_json",
  "sevenz-rust",
+ "sha2 0.10.9",
  "tar",
  "tauri",
  "tauri-build",
@@ -3279,10 +3292,12 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-process",
  "tauri-plugin-updater",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "uuid",
  "walkdir",
+ "winreg",
  "xz2",
  "zip 2.6.1",
  "zstd",

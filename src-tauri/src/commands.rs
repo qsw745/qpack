@@ -1,9 +1,9 @@
 use crate::archive;
-use crate::archive::task_control::{ProgressSnapshot, TaskController, TaskRegistry};
+use crate::archive::task_control::{ProgressSnapshot, TaskRegistry};
 use crate::error::{QPackError, QResult};
 use crate::models::{
-    ArchiveFormat, ArchiveInfo, CompressFormat, CompressOptions, CompressResult, EngineStatus,
-    ExtractMode, ExtractOptions, ExtractResult, TaskProgress,
+    ArchiveInfo, CompressFormat, CompressOptions, CompressResult, EngineStatus, ExtractOptions,
+    ExtractResult, TaskProgress,
 };
 use crate::platform::{self, SystemIntegrationStatus};
 use crate::settings::{self, AppSettings};
@@ -73,9 +73,9 @@ fn snapshot_to_progress(task_id: &str, kind: &str, snap: &ProgressSnapshot) -> T
     let percent = if snap.done {
         100.0
     } else if snap.total_bytes > 0 {
-        ((snap.processed_bytes as f64 / snap.total_bytes as f64) * 100.0).min(100.0)
+        ((snap.processed_bytes as f64 / snap.total_bytes as f64) * 100.0).min(99.0)
     } else if snap.total_items > 0 {
-        ((snap.processed_items as f64 / snap.total_items as f64) * 100.0).min(100.0)
+        ((snap.processed_items as f64 / snap.total_items as f64) * 100.0).min(99.0)
     } else {
         0.0
     };
@@ -102,6 +102,7 @@ fn snapshot_to_progress(task_id: &str, kind: &str, snap: &ProgressSnapshot) -> T
         percent,
         elapsed_ms: snap.elapsed_ms,
         speed_bps: snap.speed_bps,
+        can_pause: snap.can_pause,
         paused: snap.paused,
         done: snap.done,
     }
@@ -256,7 +257,48 @@ pub fn detect_engine_status() -> EngineStatus {
 #[tauri::command]
 pub fn is_supported_archive(path: String) -> bool {
     let p = Path::new(&path);
-    p.is_file() && ArchiveFormat::from_path(p) != ArchiveFormat::Unknown
+    p.is_file() && archive::volumes::supported(p)
+}
+
+#[tauri::command]
+pub async fn inspect_volumes(path: String) -> QResult<archive::volumes::VolumeInfo> {
+    tokio::task::spawn_blocking(move || archive::volumes::resolve(Path::new(&path)))
+        .await
+        .map_err(|e| QPackError::ArchiveError(e.to_string()))?
+}
+
+#[tauri::command]
+pub fn check_compress_target(path: String) -> bool {
+    Path::new(&path).exists()
+}
+
+#[tauri::command]
+pub async fn test_archive(
+    app: AppHandle,
+    path: String,
+    password: Option<String>,
+    task_id: String,
+) -> QResult<archive::verify::TestReport> {
+    tokio::task::spawn_blocking(move || {
+        let registry = app.state::<TaskRegistry>();
+        let control = registry.register(&task_id);
+        let _guard = TaskGuard {
+            registry: &registry,
+            task_id: task_id.clone(),
+        };
+        let mut emit_progress = |snap: &ProgressSnapshot| {
+            let _ = app.emit(
+                "qpack://progress",
+                snapshot_to_progress(&task_id, "test", snap),
+            );
+        };
+        let mut tracker = archive::task_control::ProgressTracker::new(control, &mut emit_progress);
+        let result = archive::verify::check(Path::new(&path), password.as_deref(), &mut tracker)?;
+        tracker.finish();
+        Ok(result)
+    })
+    .await
+    .map_err(|e| QPackError::ArchiveError(e.to_string()))?
 }
 
 /// 打开并解析压缩包内容（支持指定编码与密码）
@@ -275,10 +317,7 @@ pub async fn inspect_archive(
 
 /// 执行解压并实时通过事件推送字节级进度（支持暂停 / 恢复 / 取消）
 #[tauri::command]
-pub async fn extract_archive(
-    app: AppHandle,
-    options: ExtractOptions,
-) -> QResult<ExtractResult> {
+pub async fn extract_archive(app: AppHandle, options: ExtractOptions) -> QResult<ExtractResult> {
     let task_id = options
         .task_id
         .clone()
@@ -307,10 +346,7 @@ pub async fn extract_archive(
 
 /// 执行压缩并实时通过事件推送字节级进度（支持暂停 / 恢复 / 取消）
 #[tauri::command]
-pub async fn compress_files(
-    app: AppHandle,
-    options: CompressOptions,
-) -> QResult<CompressResult> {
+pub async fn compress_files(app: AppHandle, options: CompressOptions) -> QResult<CompressResult> {
     let task_id = options
         .task_id
         .clone()
@@ -337,40 +373,24 @@ pub async fn compress_files(
     .map_err(|e| QPackError::ArchiveError(e.to_string()))?
 }
 
-/// 提取单个文件到临时目录并返回路径，供系统默认应用快速预览
+/// 只发送选中文件的内容，预览不创建磁盘副本，也不启动外部应用。
 #[tauri::command]
 pub async fn preview_entry(
     archive_path: String,
     entry_path: String,
+    entry_index: usize,
     password: Option<String>,
-    encoding: Option<String>,
-) -> QResult<String> {
+    encoding: String,
+) -> QResult<tauri::ipc::Response> {
     tokio::task::spawn_blocking(move || {
-        let temp_root = std::env::temp_dir()
-            .join("qpack-preview")
-            .join(Uuid::new_v4().to_string());
-
-        let opts = ExtractOptions {
-            archive_path,
-            dest_dir: temp_root.to_string_lossy().into_owned(),
-            smart_extract: false,
-            password,
-            encoding,
-            selected_paths: Some(vec![entry_path.clone()]),
-            overwrite: true,
-            extract_mode: Some(ExtractMode::Here),
-            task_id: None,
-        };
-
-        let mut noop = |_: &ProgressSnapshot| {};
-        archive::extract_archive(&opts, TaskController::noop(), &mut noop)?;
-
-        let extracted = archive::smart::safe_join(&temp_root, &entry_path)?;
-        if !extracted.exists() {
-            return Err(QPackError::NotFound(entry_path));
-        }
-
-        Ok(extracted.to_string_lossy().into_owned())
+        archive::preview::read_entry(
+            Path::new(&archive_path),
+            &entry_path,
+            entry_index,
+            &encoding,
+            password.as_deref(),
+        )
+        .map(tauri::ipc::Response::new)
     })
     .await
     .map_err(|e| QPackError::ArchiveError(e.to_string()))?

@@ -2,18 +2,18 @@ cask "qpack" do
   arch arm: "aarch64", intel: "x64"
 
   on_arm do
-    version "0.1.7"
-    sha256 "367f3f422591277fb5b17828cba66f4c12a1581dec160f5638bfe2c479ae7d0f"
+    version "0.2.0"
+    sha256 "8336bbbd7c82f19921e6b056f1c4684a983b5d0703b9b22aae4716b20385373d"
   end
   on_intel do
-    version "0.1.2"
-    sha256 "49a9eda63e730e86550275c3e36cfd26a266decbeed2c32f4d4e072ee950ec58"
+    version "0.2.0"
+    sha256 "69852ff367b17dd5ad1933ab5e2b328cebfa7b503cef390cce161476f8050892"
   end
 
-  url "http://192.168.31.147:8080/releases/QPack_#{version}_aarch64.dmg"
+  url "https://qisw.top/qpack/releases/QPack_#{version}_#{arch}_homebrew.zip"
   name "QPack"
   desc "带中文编码检测与智能解压的压缩工具"
-  homepage "http://192.168.31.147:8080"
+  homepage "https://qisw.top/qpack/"
 
   depends_on macos: :monterey
 

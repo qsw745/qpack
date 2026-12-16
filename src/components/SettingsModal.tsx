@@ -13,7 +13,7 @@ import {
 import { getVersion } from "@tauri-apps/api/app";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { Update } from "@tauri-apps/plugin-updater";
-import { api } from "../lib/api";
+import { api, errorMessage } from "../lib/api";
 import {
   checkForAppUpdate,
   downloadAndInstallUpdate,
@@ -76,7 +76,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
     try {
       await api.updateAppSettings(next);
     } catch (err) {
-      showToast({ type: "error", title: "保存设置失败", detail: String(err) });
+      showToast({ type: "error", title: "保存设置失败", detail: errorMessage(err) });
     }
   };
 
@@ -88,22 +88,23 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         ? await api.uninstallSystemContextMenu()
         : await api.installSystemContextMenu();
       setIntegration(updated);
+      const menuName = updated.platform === "windows" ? "经典右键菜单" : "系统右键集成";
       showToast({
         type: "success",
         title: updated.contextMenuInstalled
-          ? "系统右键集成已启用"
-          : "系统右键集成已移除",
+          ? `${menuName}已启用`
+          : `${menuName}已移除`,
         detail: updated.contextMenuInstalled
           ? updated.platform === "macos"
             ? "现在可在访达右键 ->「快速操作」中直接使用 QPack（支持智能解压、ZIP/7Z 压缩与高级压缩）"
-            : "现在可在 Windows 资源管理器右键「QPack」级联菜单中直接解压或压缩多种格式"
+            : "右击文件或文件夹，在「显示更多选项」中选择 QPack"
           : undefined,
       });
     } catch (err) {
       showToast({
         type: "error",
         title: "操作失败",
-        detail: String(err),
+        detail: errorMessage(err),
       });
     } finally {
       setBusy(false);
@@ -123,7 +124,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
       showToast({
         type: "error",
         title: "刷新图标失败",
-        detail: String(err),
+        detail: errorMessage(err),
       });
     } finally {
       setRefreshingIcons(false);
@@ -148,7 +149,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         setUpdateMessage(`当前 v${appVersion} 已是最新版本`);
       }
     } catch (err) {
-      setUpdateMessage(`检查更新失败：${String(err)}`);
+      setUpdateMessage(`检查更新失败：${errorMessage(err)}`);
     } finally {
       setCheckingUpdate(false);
     }
@@ -167,7 +168,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
       showToast({
         type: "error",
         title: "下载或安装更新失败",
-        detail: String(err),
+        detail: errorMessage(err),
       });
     }
   };
@@ -395,7 +396,7 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
                 <span className="font-medium text-zinc-900 dark:text-zinc-100">
                   {integration?.platform === "macos"
                     ? "访达右键「快速操作」集成"
-                    : "Windows 资源管理器右键菜单集成"}
+                    : "Windows 经典右键菜单"}
                 </span>
               </div>
 

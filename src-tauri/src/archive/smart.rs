@@ -46,12 +46,9 @@ pub fn matches_selection(entry_path: &str, selection: &Option<HashSet<String>>) 
     if set.contains(clean) {
         return true;
     }
-    for sel in set {
-        if clean.starts_with(&format!("{}/", sel)) {
-            return true;
-        }
-    }
-    false
+    clean
+        .match_indices('/')
+        .any(|(pos, _)| set.contains(&clean[..pos]))
 }
 
 /// 校验并拼接安全解压路径，防止 Zip Slip 路径穿越攻击
@@ -211,4 +208,42 @@ pub fn resolve_primary_target(
     }
 
     (Some(output_dir.to_string_lossy().into_owned()), true)
+}
+
+/// 先在输入根项之间分配唯一名字。目录改名后，其所有子项沿用同一前缀。
+pub(super) fn input_roots(inputs: &[String], auto_rename: bool) -> QResult<Vec<(PathBuf, String)>> {
+    let mut used = HashSet::new();
+    let mut roots = Vec::with_capacity(inputs.len());
+    for name in inputs {
+        let root = PathBuf::from(name);
+        if !root.try_exists()? {
+            return Err(QPackError::NotFound(name.clone()));
+        }
+        let base = root
+            .file_name()
+            .and_then(|v| v.to_str())
+            .ok_or_else(|| QPackError::ArchiveError(format!("无法确定打包文件名 {name}")))?;
+        let mut candidate = base.to_owned();
+        let mut index = 2;
+        while !used.insert(candidate.to_lowercase()) {
+            if !auto_rename {
+                return Err(QPackError::Conflict(base.to_string()));
+            }
+            candidate = numbered_name(base, root.is_dir(), index);
+            index += 1;
+        }
+        roots.push((root, candidate));
+    }
+    Ok(roots)
+}
+
+pub(super) fn numbered_name(base: &str, directory: bool, n: usize) -> String {
+    if !directory {
+        if let Some((stem, ext)) = base.rsplit_once('.') {
+            if !stem.is_empty() && !ext.is_empty() {
+                return format!("{stem} ({n}).{ext}");
+            }
+        }
+    }
+    format!("{base} ({n})")
 }

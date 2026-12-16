@@ -9,7 +9,6 @@ use crate::archive::task_control::TaskRegistry;
 use crate::commands::{
     PendingLaunchPayload, PendingLaunchState, StandaloneModeState, TrayCreatedState,
 };
-use crate::models::ArchiveFormat;
 use crate::settings::DoubleClickAction;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,13 +18,14 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 #[cfg(target_os = "macos")]
 use tauri::RunEvent;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, Size, WindowEvent};
+use tauri_plugin_dialog::DialogExt;
 
 /// 判断给定路径列表是否全部为受支持的压缩包文件
 fn are_all_archives(paths: &[String]) -> bool {
     !paths.is_empty()
         && paths.iter().all(|p| {
             let path = Path::new(p);
-            path.is_file() && ArchiveFormat::from_path(path) != ArchiveFormat::Unknown
+            path.is_file() && archive::volumes::supported(path)
         })
 }
 
@@ -44,6 +44,11 @@ fn parse_cli_launch() -> PendingLaunchPayload {
     let rest = args[1..].to_vec();
 
     match first {
+        "--open" | "--test" => PendingLaunchPayload {
+            paths: rest,
+            mode: first.trim_start_matches('-').into(),
+            standalone: false,
+        },
         "--extract" | "--extract-smart" => PendingLaunchPayload {
             paths: rest,
             mode: "extract-smart".into(),
@@ -81,8 +86,7 @@ fn parse_cli_launch() -> PendingLaunchPayload {
         },
         _ => {
             let cfg = settings::load_settings();
-            if cfg.double_click_action == DoubleClickAction::SmartExtract
-                && are_all_archives(&args)
+            if cfg.double_click_action == DoubleClickAction::SmartExtract && are_all_archives(&args)
             {
                 PendingLaunchPayload {
                     paths: args,
@@ -141,6 +145,19 @@ fn handle_opened_paths(app: &AppHandle, paths: Vec<String>) {
     }
 }
 
+// 避免在提交、回滚期间强行销毁进程。取消入口会先通知引擎并等待回滚结束。
+fn protect_running_task(app: &AppHandle) -> bool {
+    if !app.state::<TaskRegistry>().is_busy() {
+        return false;
+    }
+    show_main_window(app);
+    app.dialog()
+        .message("任务仍在进行中。请等待完成，或在任务窗口点击取消，待文件恢复后再退出。")
+        .title("QPack")
+        .show(|_| {});
+    true
+}
+
 /// 构建跨平台系统托盘 / macOS 菜单栏常驻图标
 pub(crate) fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "show", "打开 QPack", true, None::<&str>)?;
@@ -159,7 +176,9 @@ pub(crate) fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
                 let _ = app.emit("qpack://trigger-compress", ());
             }
             "quit" => {
-                app.exit(0);
+                if !protect_running_task(app) {
+                    app.exit(0);
+                }
             }
             _ => {}
         })
@@ -212,6 +231,8 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
+            archive::nested::cleanup_stale_sessions();
+            archive::cleanup_stale();
             if let Some(win) = app.get_webview_window("main") {
                 #[cfg(target_os = "windows")]
                 let win_icon_bytes: &[u8] = include_bytes!("../icons/win-taskbar-128.png");
@@ -242,7 +263,9 @@ pub fn run() {
                 if !tray_state.0.swap(true, Ordering::SeqCst) {
                     setup_tray(app.handle())?;
                 }
-                platform::ensure_system_context_menu_on_startup();
+                if std::env::var_os("QPACK_NO_SHELL_INTEGRATION").is_none() {
+                    platform::ensure_system_context_menu_on_startup();
+                }
             }
 
             Ok(())
@@ -254,14 +277,11 @@ pub fn run() {
                     .state::<StandaloneModeState>()
                     .0
                     .load(Ordering::SeqCst);
-                // 独立任务窗关闭时直接退出，避免托盘残留
-                if standalone {
-                    return;
-                }
-                let cfg = settings::load_settings();
-                if cfg.close_to_tray {
+                if !standalone && settings::load_settings().close_to_tray {
                     api.prevent_close();
                     let _ = window.hide();
+                } else if protect_running_task(window.app_handle()) {
+                    api.prevent_close();
                 }
             }
         })
@@ -288,12 +308,25 @@ pub fn run() {
             commands::extract_archive,
             commands::compress_files,
             commands::preview_entry,
+            commands::test_archive,
+            commands::inspect_volumes,
+            commands::check_compress_target,
+            archive::nested::open_nested_archive,
+            archive::nested::close_archive_session,
             commands::suggest_compress_output,
         ])
         .build(tauri::generate_context!())
         .expect("初始化 QPack 应用失败");
 
     app.run(|app_handle, event| {
+        if let tauri::RunEvent::ExitRequested { api, .. } = &event {
+            if protect_running_task(app_handle) {
+                api.prevent_exit();
+            }
+        }
+        if matches!(&event, tauri::RunEvent::Exit) {
+            archive::nested::cleanup_current_session();
+        }
         #[cfg(target_os = "macos")]
         match event {
             RunEvent::Opened { urls } => {

@@ -1,33 +1,38 @@
 ﻿# QPack Windows 一键安装脚本 (PowerShell)
-# 用法: irm https://你的域名/install.ps1 | iex
+# 用法: Invoke-RestMethod https://qisw.top/qpack/install.ps1 | Invoke-Expression
 # 可通过环境变量 $env:QPACK_BASE_URL 指定服务器地址
 
 $ErrorActionPreference = "Stop"
 
-$BaseUrl = if ($env:QPACK_BASE_URL) { $env:QPACK_BASE_URL.TrimEnd("/") } else { "http://192.168.31.147:8080" }
-$Version = if ($env:QPACK_VERSION) { $env:QPACK_VERSION } else { "0.1.9" }
+$BaseUrl = if ($env:QPACK_BASE_URL) { $env:QPACK_BASE_URL.TrimEnd("/") } else { "https://qisw.top/qpack" }
+$ReleaseVersion = "0.2.0"
+$ReleaseSha256 = "c1a893f20ba912e623f981a9e82415ff14bac2182de8799f663a3e46eb650459"
+$Version = if ($env:QPACK_VERSION) { $env:QPACK_VERSION } else { $ReleaseVersion }
 $InstallerName = "QPack_${Version}_x64-setup.exe"
 $DownloadUrl = "${BaseUrl}/releases/${InstallerName}"
-$TempFile = Join-Path $env:TEMP $InstallerName
+$TempDir = Join-Path $env:TEMP "QPack-$([Guid]::NewGuid())"
+$TempFile = Join-Path $TempDir $InstallerName
 
 Write-Host ">>> 正在下载 QPack v${Version} (Windows x64)..." -ForegroundColor Cyan
 Write-Host "    $DownloadUrl" -ForegroundColor DarkGray
 
+New-Item -ItemType Directory -Path $TempDir | Out-Null
 try {
     Invoke-WebRequest -Uri $DownloadUrl -OutFile $TempFile -UseBasicParsing
-} catch {
-    Write-Error "下载失败，请检查网络连接或下载地址：$DownloadUrl"
-    exit 1
-}
+    if ($Version -eq $ReleaseVersion) {
+        $ActualSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $TempFile).Hash
+        if ($ActualSha256 -ne $ReleaseSha256) {
+            throw "QPack v${Version} 安装包 SHA-256 校验失败，已取消安装。"
+        }
+    }
 
-Write-Host ">>> 正在静默安装 QPack..." -ForegroundColor Cyan
-$proc = Start-Process -FilePath $TempFile -ArgumentList "/S" -Wait -PassThru
-
-Remove-Item -Path $TempFile -Force -ErrorAction SilentlyContinue
-
-if ($proc.ExitCode -ne 0) {
-    Write-Error "安装程序返回异常退出码：$($proc.ExitCode)"
-    exit $proc.ExitCode
+    Write-Host ">>> 正在静默安装 QPack..." -ForegroundColor Cyan
+    $proc = Start-Process -FilePath $TempFile -ArgumentList "/S" -Wait -PassThru
+    if ($proc.ExitCode -ne 0) {
+        throw "安装程序返回异常退出码：$($proc.ExitCode)"
+    }
+} finally {
+    Remove-Item -LiteralPath $TempDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 Write-Host ""

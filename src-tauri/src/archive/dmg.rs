@@ -157,6 +157,25 @@ pub fn inspect_dmg_macos(dmg_path: &Path) -> QResult<Vec<ArchiveEntry>> {
     Ok(entries)
 }
 
+/// 只读取挂载点内的普通文件，读取结束或失败时由 MountedDmg 自动卸载。
+#[cfg(target_os = "macos")]
+pub(super) fn preview_dmg_macos(
+    path: &Path,
+    entry_path: &str,
+    limit: u64,
+    out: &mut dyn std::io::Write,
+) -> QResult<u64> {
+    let mounted = MountedDmg::attach(path)?;
+    let root = mounted.mount_point.canonicalize()?;
+    let source = safe_join(&root, entry_path)?;
+    let meta = fs::symlink_metadata(&source)?;
+    if !meta.is_file() || !source.canonicalize()?.starts_with(&root) {
+        return Err(QPackError::UnsafePath(entry_path.into()));
+    }
+    super::preview::check_size(meta.len(), limit)?;
+    super::preview::copy_limited(File::open(source)?, limit, out)
+}
+
 /// 在 macOS 上使用系统内置 hdiutil 解压提取 DMG 内容（支持部分提取、进度、暂停/取消）
 #[cfg(target_os = "macos")]
 pub fn extract_dmg_macos(
@@ -244,7 +263,11 @@ pub fn extract_dmg_macos(
             Ok(copied) => {
                 // 保留可执行权限（.app 内 MacOS 二进制必备）
                 if let Ok(src_meta) = fs::metadata(&src_path) {
-                    let _ = fs::set_permissions(&dest_path, src_meta.permissions());
+                    super::native::restore_file_metadata(
+                        &dest_path,
+                        src_meta.modified().ok(),
+                        super::native::unix_mode(&src_meta),
+                    )?;
                 }
                 extracted_files += 1;
                 extracted_bytes += copied;
@@ -267,12 +290,13 @@ pub fn extract_dmg_macos(
         elapsed_ms: started.elapsed().as_millis() as u64,
         primary_target: None,
         primary_target_is_dir: true,
+        ..Default::default()
     })
 }
 
 /// 在 macOS 上使用系统内置 hdiutil 创建压缩 DMG 镜像（零外部依赖，支持取消清理）
 #[cfg(target_os = "macos")]
-pub fn compress_dmg_macos(
+pub(super) fn compress_dmg_macos(
     options: &CompressOptions,
     tracker: &mut ProgressTracker,
 ) -> QResult<CompressResult> {
@@ -283,64 +307,16 @@ pub fn compress_dmg_macos(
     }
 
     // 1. 收集并复制输入文件到临时 staging 目录（应用垃圾文件过滤与字节进度）
-    let staging = std::env::temp_dir().join(format!("qpack-dmg-src-{}", Uuid::new_v4()));
-    fs::create_dir_all(&staging)?;
-
-    struct StagingGuard(PathBuf);
-    impl Drop for StagingGuard {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-    let _guard = StagingGuard(staging.clone());
-
-    let mut plan: Vec<(PathBuf, PathBuf, String, bool, u64)> = Vec::new();
-    for raw in &options.input_paths {
-        let root = PathBuf::from(raw);
-        if !root.exists() {
-            return Err(QPackError::NotFound(raw.clone()));
-        }
-        let base_name = root
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("item")
-            .to_string();
-        if root.is_file() {
-            if options.exclude_junk && is_system_junk(&base_name) {
-                continue;
-            }
-            let sz = fs::metadata(&root)?.len();
-            plan.push((root, staging.join(&base_name), base_name, false, sz));
-        } else {
-            for entry in WalkDir::new(&root) {
-                let entry = entry.map_err(|e| QPackError::ArchiveError(e.to_string()))?;
-                let p = entry.path().to_path_buf();
-                let rel = p
-                    .strip_prefix(&root)
-                    .map_err(|e| QPackError::ArchiveError(e.to_string()))?;
-                let arc_rel = if rel.as_os_str().is_empty() {
-                    base_name.clone()
-                } else {
-                    format!("{}/{}", base_name, rel.to_string_lossy().replace('\\', "/"))
-                };
-                if options.exclude_junk && is_system_junk(&arc_rel) {
-                    continue;
-                }
-                let is_dir = p.is_dir();
-                let sz = if is_dir {
-                    0
-                } else {
-                    fs::metadata(&p).map(|m| m.len()).unwrap_or(0)
-                };
-                let dst = if rel.as_os_str().is_empty() {
-                    staging.join(&base_name)
-                } else {
-                    staging.join(&base_name).join(rel)
-                };
-                plan.push((p, dst, arc_rel, is_dir, sz));
-            }
-        }
-    }
+    let staging = tempfile::Builder::new()
+        .prefix("dmg-input-")
+        .tempdir_in(output_path.parent().unwrap_or(Path::new(".")))?;
+    let plan = super::native::collect_input_files(options, tracker)?
+        .into_iter()
+        .map(|(src, rel, folder, size)| {
+            let dest = safe_join(staging.path(), &rel)?;
+            Ok((src, dest, rel, folder, size))
+        })
+        .collect::<QResult<Vec<_>>>()?;
 
     if plan.is_empty() {
         return Err(QPackError::ArchiveError("没有可打包的有效文件".into()));
@@ -352,6 +328,7 @@ pub fn compress_dmg_macos(
         .filter(|(_, _, _, is_dir, _)| !*is_dir)
         .map(|(_, _, _, _, sz)| *sz)
         .sum();
+    super::transaction::ensure_space(staging.path(), total_bytes)?;
     // 准备阶段占前 50%，hdiutil 压缩封装占后半段
     tracker.set_totals(total_items + 1, total_bytes.saturating_mul(2).max(1));
 
@@ -371,7 +348,11 @@ pub fn compress_dmg_macos(
             let mut w = File::create(&dst)?;
             copy_with_progress(&mut r, &mut w, tracker)?;
             if let Ok(meta) = fs::metadata(&src) {
-                let _ = fs::set_permissions(&dst, meta.permissions());
+                super::native::restore_file_metadata(
+                    &dst,
+                    meta.modified().ok(),
+                    super::native::unix_mode(&meta),
+                )?;
             }
             input_files += 1;
             original_bytes += sz;
@@ -389,25 +370,23 @@ pub fn compress_dmg_macos(
     tracker.begin_file(&format!("正在生成 {}.dmg 磁盘映像...", vol_name), 0);
 
     let format_flag = if options.level == 0 { "UDRO" } else { "UDZO" };
+    // 先落在本任务的暂存卷，避免子进程等待读取标准错误导致互相阻塞。
+    let diagnostics =
+        tempfile::NamedTempFile::new_in(output_path.parent().unwrap_or(Path::new(".")))?;
     let mut cmd = Command::new("/usr/bin/hdiutil");
-    cmd.args([
-        "create",
-        "-volname",
-        vol_name,
-        "-srcfolder",
-    ])
-    .arg(&staging)
-    .args(["-ov", "-format", format_flag])
-    .arg(&output_path)
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    cmd.args(["create", "-volname", vol_name, "-srcfolder"])
+        .arg(staging.path())
+        .args(["-ov", "-format", format_flag])
+        .arg(&output_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(diagnostics.reopen()?);
 
     let mut child = cmd.spawn()?;
     loop {
         if tracker.is_cancelled() {
             let _ = child.kill();
             let _ = child.wait();
-            let _ = fs::remove_file(&output_path);
             return Err(QPackError::Cancelled);
         }
         if child.try_wait()?.is_some() {
@@ -416,10 +395,8 @@ pub fn compress_dmg_macos(
         thread::sleep(Duration::from_millis(80));
     }
 
-    let output = child.wait_with_output()?;
-    if !output.status.success() {
-        let _ = fs::remove_file(&output_path);
-        let stderr = String::from_utf8_lossy(&output.stderr);
+    if !child.wait()?.success() {
+        let stderr = fs::read_to_string(diagnostics.path()).unwrap_or_default();
         return Err(QPackError::ArchiveError(format!(
             "生成 DMG 失败: {}",
             stderr.trim()
@@ -436,6 +413,7 @@ pub fn compress_dmg_macos(
         input_files,
         original_bytes,
         archive_bytes,
+        output_paths: vec![],
         elapsed_ms: started.elapsed().as_millis() as u64,
     })
 }

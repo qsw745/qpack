@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "resources": {
+      "binaries/windows/x64/7z.exe": null,
+      "binaries/windows/x64/7z.dll": null,
+      "binaries/windows/arm64/7z.exe": "binaries/7z.exe",
+      "binaries/windows/arm64/7z.dll": "binaries/7z.dll"
+    }
+  }
+}

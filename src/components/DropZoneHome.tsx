@@ -38,7 +38,7 @@ export function DropZoneHome({
           {isDragging ? "松开以处理文件" : "拖入压缩包或任意文件"}
         </h1>
         <p className="mt-2 max-w-md text-center text-sm text-zinc-500 dark:text-zinc-400">
-          拖入压缩包立即浏览与智能解压；拖入普通文件或文件夹快速打包压缩。
+          打开压缩包即可预览文件。拖入多个压缩包，可批量解压或测试完整性。
         </p>
 
         <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
@@ -64,7 +64,7 @@ export function DropZoneHome({
         <div className="mt-8 grid w-full max-w-lg grid-cols-3 gap-3 text-xs text-zinc-500 dark:text-zinc-400">
           <div className="flex items-center justify-center gap-1.5 rounded-lg bg-white/80 px-2.5 py-2 dark:bg-zinc-900/70">
             <Sparkles className="h-3.5 w-3.5 text-blue-500" />
-            <span>智能防解压炸弹</span>
+            <span>智能整理目录</span>
           </div>
           <div className="flex items-center justify-center gap-1.5 rounded-lg bg-white/80 px-2.5 py-2 dark:bg-zinc-900/70">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />

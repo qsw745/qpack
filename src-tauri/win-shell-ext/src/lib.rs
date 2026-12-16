@@ -1,16 +1,5 @@
-//! QPack Windows 11 原生现代一级级联右键菜单 COM Shell Extension (IExplorerCommand)
-//!
-//! 仿照 Bandizip 交互：通过单个级联父菜单「QPack」展开上下文子命令：
-//! - 选中压缩包时（CLSID_QPACK_EXTRACT）：
-//!   1. 解压到此处 (--extract-here)
-//!   2. 智能解压到此处 (--extract-smart)
-//!   3. 解压到 <压缩包名>\ (--extract-subfolder)
-//!   4. 解压到其他文件夹... (--extract-to)
-//!   5. 用 QPack 打开... (直接打开)
-//! - 选中普通文件/文件夹时（CLSID_QPACK_COMPRESS）：
-//!   1. 压缩为 "<名称>.zip" (--compress-zip)
-//!   2. 压缩为 "<名称>.7z" (--compress-7z)
-//!   3. 添加到压缩包... (--compress-dialog)
+//! 同一选择只匹配一个顶层命令。Win11 会把同一应用的多个 verb 再套一层菜单。
+//! 文件和目录共用 CLSID，按选中项决定显示解压或压缩操作。
 
 #![cfg(windows)]
 
@@ -19,15 +8,13 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use windows::core::{implement, IUnknown, Interface, Ref, BOOL, GUID, HRESULT, PWSTR};
 use windows::Win32::Foundation::{
     CLASS_E_CLASSNOTAVAILABLE, E_NOINTERFACE, HINSTANCE, HMODULE, S_FALSE, S_OK,
 };
-use windows::Win32::System::Com::{
-    CoTaskMemAlloc, IBindCtx, IClassFactory, IClassFactory_Impl,
-};
+use windows::Win32::System::Com::{CoTaskMemAlloc, IBindCtx, IClassFactory, IClassFactory_Impl};
 use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
 use windows::Win32::UI::Shell::{
@@ -35,19 +22,10 @@ use windows::Win32::UI::Shell::{
     IShellItemArray, ECF_DEFAULT, ECF_HASSUBCOMMANDS, ECS_ENABLED, ECS_HIDDEN, SIGDN_FILESYSPATH,
 };
 
-/// 压缩级联菜单 CLSID（对应 AppxManifest.xml 中 * 与 Directory）
-pub const CLSID_QPACK_COMPRESS: GUID = GUID::from_u128(0x8b6a9c10_5e42_4d31_9a77_2c6f814e3a01);
-
-/// 解压级联菜单 CLSID（对应 AppxManifest.xml 中各类压缩包扩展名）
-pub const CLSID_QPACK_EXTRACT: GUID = GUID::from_u128(0x8b6a9c10_5e42_4d31_9a77_2c6f814e3a02);
+/// 唯一的菜单 CLSID（对应 AppxManifest.xml 中 * 与 Directory）
+pub const CLSID_QPACK_MENU: GUID = GUID::from_u128(0x8b6a9c10_5e42_4d31_9a77_2c6f814e3a01);
 
 static DLL_HMODULE: AtomicUsize = AtomicUsize::new(0);
-
-#[derive(Clone, Copy)]
-enum RootKind {
-    Compress,
-    Extract,
-}
 
 #[derive(Clone, Copy)]
 enum SubAction {
@@ -56,22 +34,24 @@ enum SubAction {
     ExtractSubfolder,
     ExtractTo,
     OpenArchive,
+    TestArchive,
     CompressZip,
     Compress7z,
     CompressDialog,
 }
 
 impl SubAction {
-    fn cli_flag(self) -> Option<&'static str> {
+    fn cli_flag(self) -> &'static str {
         match self {
-            SubAction::ExtractHere => Some("--extract-here"),
-            SubAction::ExtractSmart => Some("--extract-smart"),
-            SubAction::ExtractSubfolder => Some("--extract-subfolder"),
-            SubAction::ExtractTo => Some("--extract-to"),
-            SubAction::OpenArchive => None,
-            SubAction::CompressZip => Some("--compress-zip"),
-            SubAction::Compress7z => Some("--compress-7z"),
-            SubAction::CompressDialog => Some("--compress-dialog"),
+            SubAction::ExtractHere => "--extract-here",
+            SubAction::ExtractSmart => "--extract-smart",
+            SubAction::ExtractSubfolder => "--extract-subfolder",
+            SubAction::ExtractTo => "--extract-to",
+            SubAction::OpenArchive => "--open",
+            SubAction::TestArchive => "--test",
+            SubAction::CompressZip => "--compress-zip",
+            SubAction::Compress7z => "--compress-7z",
+            SubAction::CompressDialog => "--compress-dialog",
         }
     }
 
@@ -84,6 +64,7 @@ impl SubAction {
             SubAction::OpenArchive => GUID::from_u128(0x8b6a9c10_5e42_4d31_9a77_2c6f814e3b05),
             SubAction::CompressZip => GUID::from_u128(0x8b6a9c10_5e42_4d31_9a77_2c6f814e3b06),
             SubAction::Compress7z => GUID::from_u128(0x8b6a9c10_5e42_4d31_9a77_2c6f814e3b07),
+            SubAction::TestArchive => GUID::from_u128(0x8b6a9c10_5e42_4d31_9a77_2c6f814e3b09),
             SubAction::CompressDialog => GUID::from_u128(0x8b6a9c10_5e42_4d31_9a77_2c6f814e3b08),
         }
     }
@@ -104,6 +85,7 @@ impl SubAction {
             }
             SubAction::ExtractTo => "解压到其他文件夹...".into(),
             SubAction::OpenArchive => "用 QPack 打开...".into(),
+            SubAction::TestArchive => "测试压缩包".into(),
             SubAction::CompressZip => {
                 if let Some(stem) = target_stem {
                     format!("压缩为 \"{stem}.zip\"")
@@ -129,11 +111,29 @@ impl SubAction {
             SubAction::ExtractSubfolder => "创建与压缩包同名的文件夹并解压到其中",
             SubAction::ExtractTo => "手动选择目标文件夹进行解压",
             SubAction::OpenArchive => "使用 QPack 打开并预览压缩包内容",
+            SubAction::TestArchive => "检查所选压缩包的完整性",
             SubAction::CompressZip => "将选中项快速压缩为 ZIP",
             SubAction::Compress7z => "将选中项快速压缩为高压缩率 7Z",
             SubAction::CompressDialog => "打开 QPack 压缩选项窗口（自定义格式、等级与加密密码）",
         }
     }
+}
+
+/// 只匹配压缩格式的分卷后缀，不把任意 .001 数据文件当作压缩包。
+fn volume_stem(lower: &str) -> Option<&str> {
+    let (stem, ext) = lower.rsplit_once('.')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if ext.len() >= 3 && digits(ext) && ext.bytes().any(|b| b != b'0') {
+        return stem
+            .strip_suffix(".zip")
+            .or_else(|| stem.strip_suffix(".7z"));
+    }
+    if ext == "rar" {
+        let (base, part) = stem.rsplit_once(".part")?;
+        return digits(part).then_some(base);
+    }
+    let part = ext.strip_prefix('z').or_else(|| ext.strip_prefix('r'))?;
+    (part.len() >= 2 && digits(part)).then_some(stem)
 }
 
 /// 判断路径是否为受支持的压缩包扩展名
@@ -142,14 +142,18 @@ fn is_archive_path(path: &str) -> bool {
     const EXTS: &[&str] = &[
         ".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".bz2", ".tbz2", ".xz", ".txz", ".zst",
         ".tzst", ".iso", ".cab", ".dmg", ".wim", ".esd", ".rpm", ".deb", ".lzh", ".lha", ".arj",
-        ".cpio",
+        ".cpio", ".tbz", ".zstd", ".jar", ".apk", ".ipa", ".epub", ".cbz",
     ];
-    EXTS.iter().any(|ext| lower.ends_with(ext))
+    (EXTS.iter().any(|ext| lower.ends_with(ext)) || volume_stem(&lower).is_some())
+        && !Path::new(path).is_dir()
 }
 
 /// 剥离压缩包后缀（支持双后缀 .tar.gz / .tar.zst 等）
 fn strip_archive_ext(file_name: &str) -> String {
     let lower = file_name.to_ascii_lowercase();
+    if let Some(stem) = volume_stem(&lower).filter(|s| !s.is_empty()) {
+        return file_name[..stem.len()].to_string();
+    }
     for ext in [".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst"] {
         if lower.ends_with(ext) && file_name.len() > ext.len() {
             return file_name[..file_name.len() - ext.len()].to_string();
@@ -244,17 +248,18 @@ fn collect_paths(selection: Option<&IShellItemArray>) -> Vec<String> {
     paths
 }
 
-fn spawn_qpack(flag: Option<&str>, paths: &[String]) {
+fn spawn_qpack(flag: &str, paths: &[String]) {
     if paths.is_empty() {
         return;
     }
     if let Some(exe) = resolve_qpack_exe() {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut cmd = Command::new(exe);
-        if let Some(f) = flag {
-            cmd.arg(f);
-        }
-        let _ = cmd.args(paths).creation_flags(CREATE_NO_WINDOW).spawn();
+        let _ = cmd
+            .arg(flag)
+            .args(paths)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
     }
 }
 
@@ -398,7 +403,7 @@ impl IEnumExplorerCommand_Impl for QPackEnumExplorerCommand_Impl {
 
 #[implement(IExplorerCommand)]
 struct QPackRootCommand {
-    kind: RootKind,
+    extract: AtomicBool,
 }
 
 impl IExplorerCommand_Impl for QPackRootCommand_Impl {
@@ -415,10 +420,7 @@ impl IExplorerCommand_Impl for QPackRootCommand_Impl {
     }
 
     fn GetCanonicalName(&self) -> windows::core::Result<GUID> {
-        Ok(match self.kind {
-            RootKind::Compress => CLSID_QPACK_COMPRESS,
-            RootKind::Extract => CLSID_QPACK_EXTRACT,
-        })
+        Ok(CLSID_QPACK_MENU)
     }
 
     fn GetState(
@@ -427,13 +429,12 @@ impl IExplorerCommand_Impl for QPackRootCommand_Impl {
         _foktobeslow: BOOL,
     ) -> windows::core::Result<u32> {
         let paths = collect_paths(psiitemarray.as_ref());
-        let all_archives = !paths.is_empty() && paths.iter().all(|p| is_archive_path(p));
-
-        // 选中全部为压缩包时隐藏 Compress 入口，避免右键菜单出现两个重复的「QPack」项
-        match self.kind {
-            RootKind::Compress if all_archives => Ok(ECS_HIDDEN.0 as u32),
-            _ => Ok(ECS_ENABLED.0 as u32),
+        if paths.is_empty() {
+            return Ok(ECS_HIDDEN.0 as u32);
         }
+        self.extract
+            .store(paths.iter().all(|p| is_archive_path(p)), Ordering::Relaxed);
+        Ok(ECS_ENABLED.0 as u32)
     }
 
     fn Invoke(
@@ -449,19 +450,21 @@ impl IExplorerCommand_Impl for QPackRootCommand_Impl {
     }
 
     fn EnumSubCommands(&self) -> windows::core::Result<IEnumExplorerCommand> {
-        let actions: &[SubAction] = match self.kind {
-            RootKind::Extract => &[
+        let actions: &[SubAction] = if self.extract.load(Ordering::Relaxed) {
+            &[
                 SubAction::ExtractHere,
                 SubAction::ExtractSmart,
                 SubAction::ExtractSubfolder,
                 SubAction::ExtractTo,
                 SubAction::OpenArchive,
-            ],
-            RootKind::Compress => &[
+                SubAction::TestArchive,
+            ]
+        } else {
+            &[
                 SubAction::CompressZip,
                 SubAction::Compress7z,
                 SubAction::CompressDialog,
-            ],
+            ]
         };
 
         let commands: Vec<IExplorerCommand> = actions
@@ -478,9 +481,7 @@ impl IExplorerCommand_Impl for QPackRootCommand_Impl {
 }
 
 #[implement(IClassFactory)]
-struct QPackClassFactory {
-    kind: RootKind,
-}
+struct QPackClassFactory;
 
 impl IClassFactory_Impl for QPackClassFactory_Impl {
     fn CreateInstance(
@@ -492,7 +493,10 @@ impl IClassFactory_Impl for QPackClassFactory_Impl {
         if punkouter.is_some() {
             return Err(windows::core::Error::from(E_NOINTERFACE));
         }
-        let cmd: IExplorerCommand = QPackRootCommand { kind: self.kind }.into();
+        let cmd: IExplorerCommand = QPackRootCommand {
+            extract: AtomicBool::new(false),
+        }
+        .into();
         unsafe { cmd.query(riid, ppvobject).ok() }
     }
 
@@ -525,15 +529,10 @@ pub extern "system" fn DllGetClassObject(
         return E_NOINTERFACE;
     }
     let clsid = unsafe { *rclsid };
-    let kind = if clsid == CLSID_QPACK_COMPRESS {
-        RootKind::Compress
-    } else if clsid == CLSID_QPACK_EXTRACT {
-        RootKind::Extract
-    } else {
+    if clsid != CLSID_QPACK_MENU {
         return CLASS_E_CLASSNOTAVAILABLE;
-    };
-
-    let factory: IClassFactory = QPackClassFactory { kind }.into();
+    }
+    let factory: IClassFactory = QPackClassFactory.into();
     unsafe { factory.query(riid, ppv) }
 }
 
@@ -541,4 +540,151 @@ pub extern "system" fn DllGetClassObject(
 #[allow(non_snake_case)]
 pub extern "system" fn DllCanUnloadNow() -> HRESULT {
     S_FALSE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::core::HSTRING;
+    use windows::Win32::System::Com::{
+        CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::{SHCreateShellItemArrayFromIDLists, SHParseDisplayName};
+
+    #[test]
+    fn one_root_for_files_and_folders() {
+        let xml = include_str!("../../../packaging/msix/AppxManifest.xml");
+        assert_eq!(xml.matches("<com:Class").count(), 1);
+        assert_eq!(xml.matches("<desktop5:Verb ").count(), 2);
+        for ty in ["*", "Directory"] {
+            assert!(xml.contains(&format!(r#"<desktop5:ItemType Type="{ty}">"#)));
+        }
+        assert_eq!(
+            xml.matches(&format!("{CLSID_QPACK_MENU:?}").to_lowercase())
+                .count(),
+            3
+        );
+    }
+
+    #[test]
+    fn handles_volume_suffixes_without_capturing_arbitrary_numbers() {
+        for sample in [
+            "文档.zip.001",
+            "文档.7Z.019",
+            "文档.Z01",
+            "文档.z13",
+            "文档.PART01.RAR",
+            "文档.r00",
+            "文档.R14",
+        ] {
+            assert!(is_archive_path(sample), "{sample}");
+            assert_eq!(strip_archive_ext(sample), "文档", "{sample}");
+        }
+        for sample in [
+            "文档.001",
+            "记录.123",
+            "x.zip.000",
+            "x.7z.01",
+            "x.r",
+            "x.z0Z",
+        ] {
+            assert!(!is_archive_path(sample), "{sample}");
+        }
+    }
+
+    #[test]
+    fn matches_every_associated_extension() {
+        let xml = include_str!("../../../packaging/msix/AppxManifest.xml");
+        for ext in xml.split("<uap:FileType>").skip(1) {
+            let ext = ext.split('<').next().unwrap();
+            assert!(is_archive_path(&format!("档案{ext}")), "{ext}");
+        }
+        assert!(!xml.contains(">.001<"));
+    }
+
+    #[test]
+    fn explicit_open_bypasses_double_click_preferences() {
+        assert_eq!(SubAction::OpenArchive.cli_flag(), "--open");
+        assert_eq!(SubAction::TestArchive.cli_flag(), "--test");
+    }
+
+    #[test]
+    fn selection_changes_only_the_leaf_commands() -> windows::core::Result<()> {
+        let dir = std::env::temp_dir().join(format!("qpack-menu-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("folder.zip")).unwrap();
+        for name in [
+            "data.ZIP",
+            "two.tar.gz",
+            "readme.txt",
+            "资料.zip.001",
+            "资料.zip.002",
+            "文件.part1.rar",
+            "文档.z01",
+            "普通.001",
+            "disk.esd",
+            "test.lha",
+        ] {
+            std::fs::write(dir.join(name), b"").unwrap();
+        }
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+            let root: IExplorerCommand = QPackRootCommand {
+                extract: AtomicBool::new(false),
+            }
+            .into();
+            assert_eq!(root.GetState(None, false)?, ECS_HIDDEN.0 as u32);
+            for (files, expected) in [
+                (vec!["data.ZIP"], 6),
+                (vec!["资料.zip.001", "资料.zip.002"], 6),
+                (vec!["文件.part1.rar", "文档.z01"], 6),
+                (vec!["普通.001"], 3),
+                (vec!["readme.txt"], 3),
+                (vec!["two.tar.gz", "data.ZIP"], 6),
+                (vec!["folder.zip"], 3),
+                (vec!["disk.esd", "test.lha"], 6),
+                (vec!["readme.txt", "data.ZIP"], 3),
+            ] {
+                let mut ids = Vec::new();
+                for name in files {
+                    let mut id = std::ptr::null_mut();
+                    SHParseDisplayName(
+                        &HSTRING::from(dir.join(name).as_os_str()),
+                        None,
+                        &mut id,
+                        0,
+                        None,
+                    )?;
+                    ids.push(id.cast_const());
+                }
+                let items = SHCreateShellItemArrayFromIDLists(&ids)?;
+                for id in ids {
+                    CoTaskMemFree(Some(id.cast()));
+                }
+                assert_eq!(root.GetState(&items, false)?, ECS_ENABLED.0 as u32);
+                let commands = root.EnumSubCommands()?;
+                let mut count = 0;
+                let mut entry = [None];
+                while commands.Next(&mut entry, None) == S_OK {
+                    let leaf = entry[0].take().unwrap();
+                    assert_eq!(leaf.GetFlags()?, ECF_DEFAULT.0 as u32);
+                    let title = leaf.GetTitle(&items)?;
+                    let text = title.to_string().unwrap();
+                    CoTaskMemFree(Some(title.0.cast()));
+                    assert_ne!(text, "QPack");
+                    if count == 0 {
+                        assert!(text.starts_with(if expected == 6 { "解压" } else { "压缩" }));
+                    }
+                    if count == 5 {
+                        assert_eq!(text, "测试压缩包");
+                    }
+                    count += 1;
+                }
+                assert_eq!(count, expected);
+            }
+            drop(root);
+            CoUninitialize();
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+        Ok(())
+    }
 }

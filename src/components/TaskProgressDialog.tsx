@@ -120,30 +120,28 @@ export function TaskProgressDialog({
     return () => clearInterval(timer);
   }, [task?.progress.currentFile, task?.status]);
 
-  // 独立模式下实时同步操作系统窗口标题（仿 Bandizip：100% 正在压缩 xxx.zip - QPack）
-  useEffect(() => {
-    if (!task || !task.standaloneWindow) return;
-    const pct = Math.round(
-      task.status === "completed" ? 100 : task.progress.percent
-    );
-    let verb = task.kind === "compress" ? "正在压缩" : "正在解压";
-    if (task.status === "paused") verb = "已暂停";
-    else if (task.status === "completed")
-      verb = task.kind === "compress" ? "已压缩" : "已解压";
-    else if (task.status === "cancelled") verb = "已取消";
-    else if (task.status === "error") verb = "操作失败";
+  // 任务结束只代表处理完毕。跳过冲突时，两个窗口都应说明实际写入情况。
+  const isCompleted = task?.status === "completed";
+  const hasSkipped = isCompleted && task?.kind === "extract" && (task.skippedFiles ?? 0) > 0;
+  const allSkipped = hasSkipped && task.extractedFiles === 0;
+  const totalPct = isCompleted
+    ? 100
+    : Math.max(0, Math.min(100, Math.round(task?.progress.percent ?? 0)));
+  const verb = task?.status === "paused" ? "已暂停"
+    : task?.status === "cancelled" ? "已取消"
+    : task?.status === "error" ? "操作失败"
+    : allSkipped ? "已全部跳过"
+    : hasSkipped ? "部分解压"
+    : isCompleted ? (task?.kind === "compress" ? "已压缩" : "已解压")
+    : task?.kind === "compress" ? "正在压缩" : "正在解压";
+  const headerTitle = `${hasSkipped ? "" : totalPct + "% "}${verb} ${task?.title ?? ""}`;
 
-    const winTitle = `${pct}% ${verb} ${task.title} - QPack`;
+  useEffect(() => {
+    if (!task?.standaloneWindow) return;
     getCurrentWindow()
-      .setTitle(winTitle)
+      .setTitle(`${headerTitle} - QPack`)
       .catch(() => {});
-  }, [
-    task?.standaloneWindow,
-    task?.status,
-    task?.kind,
-    task?.title,
-    task?.progress.percent,
-  ]);
+  }, [task?.standaloneWindow, headerTitle]);
 
   // Esc / Enter 快捷键：任务完成后按 Esc 或 Enter 关闭
   useEffect(() => {
@@ -166,14 +164,11 @@ export function TaskProgressDialog({
 
   const isRunning = task.status === "running";
   const isPaused = task.status === "paused";
-  const isCompleted = task.status === "completed";
   const isCancelled = task.status === "cancelled";
   const isError = task.status === "error";
   const isActive = isRunning || isPaused;
+  const currentLabel = isActive ? task.progress.currentFile || "正在准备..." : task.title;
 
-  const totalPct = isCompleted
-    ? 100
-    : Math.max(0, Math.min(100, Math.round(task.progress.percent)));
   const filePct = isCompleted
     ? 100
     : Math.max(
@@ -209,24 +204,19 @@ export function TaskProgressDialog({
     ? "bg-red-500"
     : isCancelled
     ? "bg-zinc-400 dark:bg-zinc-600"
-    : isPaused
+    : isPaused || hasSkipped
     ? "bg-amber-500"
     : "bg-[#198019] dark:bg-emerald-600";
 
   const handleTogglePause = async () => {
-    if (isRunning) {
-      await api.pauseTask(task.taskId).catch(() => {});
-      patchActiveTask({
-        status: "paused",
-        progress: { ...task.progress, paused: true },
-      });
-    } else if (isPaused) {
-      await api.resumeTask(task.taskId).catch(() => {});
-      patchActiveTask({
-        status: "running",
-        progress: { ...task.progress, paused: false },
-      });
-    }
+    if (!task.canPause || !isActive) return;
+    const changed = await (isRunning ? api.pauseTask(task.taskId) : api.resumeTask(task.taskId)).catch(()=>false);
+    const latest = useAppStore.getState().activeTask;
+    if (!changed || latest?.taskId !== task.taskId || latest.status !== task.status) return;
+    patchActiveTask({
+      status: isRunning ? "paused" : "running",
+      progress: {...latest.progress, paused: isRunning},
+    });
   };
 
   const handleCancel = async () => {
@@ -285,22 +275,6 @@ export function TaskProgressDialog({
       api.revealInFileManager(task.archivePath).catch(() => {});
     }
   };
-
-  const headerTitle = `${totalPct}% ${
-    isCompleted
-      ? task.kind === "compress"
-        ? "已压缩"
-        : "已解压"
-      : isPaused
-      ? "已暂停"
-      : isCancelled
-      ? "已取消"
-      : isError
-      ? "操作失败"
-      : task.kind === "compress"
-      ? "正在压缩"
-      : "正在解压"
-  } ${task.title}`;
 
   const body = (
     <div
@@ -368,10 +342,9 @@ export function TaskProgressDialog({
         {/* 当前处理文件名 */}
         <div
           className="h-4 truncate text-xs text-zinc-700 dark:text-zinc-300"
-          title={task.progress.currentFile || task.archivePath}
+          title={isActive && task.progress.currentFile ? task.progress.currentFile : task.archivePath}
         >
-          {task.progress.currentFile ||
-            (isCompleted ? task.title : "正在准备...")}
+          {currentLabel}
         </div>
 
         {/* 中间带边框状态信息盒（仿 Bandizip 状态面板） */}
@@ -379,7 +352,11 @@ export function TaskProgressDialog({
           {isCompleted ? (
             <>
               <p className="text-[13px] font-medium text-zinc-800 dark:text-zinc-100">
-                {task.kind === "compress"
+                {allSkipped
+                  ? "所有文件均已跳过，未写入文件。"
+                  : hasSkipped
+                  ? "部分文件已跳过，原压缩包已保留。"
+                  : task.kind === "compress"
                   ? "压缩操作已成功完成。"
                   : "解压操作已成功完成。"}
               </p>
@@ -458,13 +435,13 @@ export function TaskProgressDialog({
                 : "在文件管理器中定位源压缩包"
             }
             onClick={handleRevealArchive}
-            disabled={task.kind === "compress" && !isCompleted}
+            disabled={isActive || (task.kind === "compress" && !isCompleted)}
           >
             <Archive className="h-4 w-4 text-amber-500" />
           </IconToggleButton>
 
           {/* 2. 解压模式：立即打开目标文件夹 */}
-          {task.kind === "extract" && (
+          {task.kind === "extract" && task.canRemoveSource && (
             <IconToggleButton
               title="打开解压后的目标文件夹"
               onClick={handleRevealOutput}
@@ -506,7 +483,7 @@ export function TaskProgressDialog({
           </IconToggleButton>
 
           {/* 5. 解压模式：完成后将源压缩包移入回收站/废纸篓 */}
-          {task.kind === "extract" && (
+          {task.kind === "extract" && task.canRemoveSource && (
             <IconToggleButton
               title={`解压成功后将原压缩包移入回收站（当前：${
                 task.deleteSourceAfterExtract ? "开启" : "关闭"
@@ -547,7 +524,7 @@ export function TaskProgressDialog({
               {task.archivePath && (
                 <button
                   type="button"
-                  disabled={task.kind === "compress" && !isCompleted}
+                  disabled={isActive || (task.kind === "compress" && !isCompleted)}
                   onClick={() => {
                     setMenuOpen(false);
                     onBrowseArchive(task.archivePath);
@@ -563,6 +540,7 @@ export function TaskProgressDialog({
 
               <button
                 type="button"
+                disabled={isActive}
                 onClick={() => {
                   setMenuOpen(false);
                   onOpenSettings();
@@ -580,7 +558,7 @@ export function TaskProgressDialog({
         <div className="flex items-center gap-2">
           {isActive ? (
             <>
-              <button
+              {task.canPause && <button
                 type="button"
                 onClick={handleTogglePause}
                 className="inline-flex min-w-[74px] cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 shadow-2xs transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
@@ -596,7 +574,7 @@ export function TaskProgressDialog({
                     暂停
                   </>
                 )}
-              </button>
+              </button>}
               <button
                 type="button"
                 onClick={handleCancel}

@@ -11,6 +11,7 @@ export type CompressFormat =
 export type ExtractMode = "smart" | "here" | "subfolder";
 
 export type LaunchMode =
+  | "test"
   | "open"
   | "extract-smart"
   | "extract-here"
@@ -32,6 +33,7 @@ export interface ArchiveEntry {
 }
 
 export interface ArchiveInfo {
+  originPath?: string;
   path: string;
   fileName: string;
   format: string;
@@ -56,6 +58,7 @@ export interface ExtractOptions {
   encoding?: string;
   selectedPaths?: string[];
   overwrite: boolean;
+  autoRename?: boolean;
   extractMode?: ExtractMode;
   taskId?: string;
 }
@@ -63,6 +66,11 @@ export interface ExtractOptions {
 export interface ExtractResult {
   outputDir: string;
   extractedFiles: number;
+  skippedFiles: number;
+  failedFiles: number;
+  conflicts: string[];
+  writtenPaths: string[];
+  sourceRemovable: boolean;
   totalBytes: number;
   elapsedMs: number;
   primaryTarget?: string | null;
@@ -83,6 +91,10 @@ export interface PendingLaunchPayload {
 
 export interface CompressOptions {
   inputPaths: string[];
+  overwrite?: boolean;
+  autoRename?: boolean;
+  verify?: boolean;
+  volumeSize?: number;
   outputPath: string;
   format: CompressFormat;
   level: number;
@@ -92,6 +104,7 @@ export interface CompressOptions {
 }
 
 export interface CompressResult {
+  outputPaths: string[];
   outputPath: string;
   inputFiles: number;
   originalBytes: number;
@@ -101,7 +114,7 @@ export interface CompressResult {
 
 export interface TaskProgress {
   taskId: string;
-  kind: "extract" | "compress";
+  kind: "extract" | "compress" | "test";
   currentFile: string;
   processedItems: number;
   totalItems: number;
@@ -113,6 +126,7 @@ export interface TaskProgress {
   percent: number;
   elapsedMs: number;
   speedBps: number;
+  canPause?: boolean;
   paused: boolean;
   done: boolean;
 }
@@ -126,7 +140,7 @@ export type TaskStatus =
 
 export interface ActiveTask {
   taskId: string;
-  kind: "extract" | "compress";
+  kind: "extract" | "compress" | "test";
   title: string;
   archivePath: string;
   destDir: string;
@@ -138,6 +152,10 @@ export interface ActiveTask {
   openFolderAfterDone: boolean;
   autoCloseAfterDone: boolean;
   deleteSourceAfterExtract: boolean;
+  canRemoveSource?: boolean;
+  canPause?: boolean;
+  batch?: boolean;
+  skippedFiles?: number;
   summary?: string;
   errorMessage?: string;
   extractedFiles?: number;
@@ -182,4 +200,18 @@ export interface SystemIntegrationStatus {
   contextMenuInstalled: boolean;
   executablePath: string;
   hint: string;
+}
+
+export interface VolumeInfo {
+  paths: string[];
+  firstPath: string;
+  multipart: boolean;
+  format: string;
+  totalBytes: number;
+}
+export interface TestReport {
+  checkedFiles: number;
+  totalBytes: number;
+  elapsedMs: number;
+  volumes: number;
 }

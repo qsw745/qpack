@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>QPack — 极简、高性能、跨平台解压缩工具</title>
+    <title>QPack — macOS 与 Windows 压缩、解压与包内预览工具</title>
     <meta
       name="description"
-      content="QPack 是一款基于 Tauri 2 与 Rust 打造的极简跨平台解压缩软件。支持智能防套娃解压、中文防乱码、双引擎全格式、应用内自定义右键菜单与自动更新。"
+      content="QPack 支持在压缩包里直接预览文本、图片和 PDF，浏览三层嵌套压缩包，搜索并单独提取文件。支持批量解压、分卷压缩、完整性测试和中文文件名编码切换。"
     />
     <link rel="icon" type="image/png" href="./assets/logo.png" />
     <link rel="stylesheet" href="./styles.css?v=6" />
@@ -25,7 +25,7 @@
         <a href="#top" class="brand">
           <img src="./assets/logo.png" alt="QPack Logo" class="brand-logo" />
           <span class="brand-name">QPack</span>
-          <span class="brand-badge" id="nav-version">v0.1.0</span>
+          <span class="brand-badge" id="nav-version">v0.2.0</span>
         </a>
 
         <nav class="nav-links" aria-label="主导航">
@@ -66,16 +66,16 @@
 
           <div class="hero-pill reveal">
             <span class="pill-dot"></span>
-            <span>Rust 原生内核 · Tauri 2 桌面架构 · macOS &amp; Windows</span>
+            <span>压缩与解压工具 · macOS &amp; Windows</span>
           </div>
 
           <h1 class="hero-title reveal">
-            极简、极速，<br />
-            <span class="gradient-text">告别乱码与套娃</span>的解压缩工具
+            先看压缩包，<br />
+            <span class="gradient-text">只解压需要的文件</span>
           </h1>
 
           <p class="hero-subtitle reveal">
-            为现代桌面体验重新打磨。自动识别跨平台中文编码、智能防止解压炸弹、原生 Rust 高速引擎叠加 7zz 全格式扩展，安静、轻量、零广告。
+            选中文件，按空格就能读文本、看图片或翻阅 PDF。压缩包里还有压缩包？继续打开，在里面搜索，找到后单独提取。
           </p>
 
           <div class="hero-cta reveal">
@@ -97,29 +97,29 @@
           </div>
 
           <p class="detected-os-hint reveal" id="detected-os-hint">
-            已为你匹配当前系统版本 · <a href="#download">查看全部平台安装包</a>
+            支持 Apple 芯片、Intel Mac 与 Windows · <a href="#download">查看全部安装包</a>
           </p>
 
           <!-- 关键亮点指标栏 -->
           <div class="metrics-strip reveal">
             <div class="metric-item">
-              <strong>3.5 MB</strong>
-              <span>轻量安装包体积</span>
+              <strong>3 层</strong>
+              <span>嵌套压缩包浏览</span>
             </div>
             <div class="metric-divider"></div>
             <div class="metric-item">
-              <strong>15+</strong>
-              <span>主流与扩展格式</span>
+              <strong>批量解压</strong>
+              <span>可单独重试失败项</span>
             </div>
             <div class="metric-divider"></div>
             <div class="metric-item">
-              <strong>0 广告</strong>
-              <span>纯净无弹窗打扰</span>
+              <strong>分卷压缩</strong>
+              <span>ZIP 与 7z</span>
             </div>
             <div class="metric-divider"></div>
             <div class="metric-item">
-              <strong>自动更新</strong>
-              <span>Ed25519 签名校验</span>
+              <strong>完整性测试</strong>
+              <span>支持多包一起检查</span>
             </div>
           </div>
 
@@ -216,7 +216,7 @@
                         </span>
                         <b data-utf8="主视觉海报_4K.png" data-garbled="╓≈╩╙╛╡║ú▒¿_4K.png">主视觉海报_4K.png</b>
                       </span>
-                      <span class="mono text-right">18.9 MB</span>
+                      <span class="mono text-right">8.9 MB</span>
                       <span class="mono text-right">9%</span>
                       <span class="muted text-right">PNG 图像</span>
                     </div>
@@ -236,7 +236,7 @@
 
                 <div class="window-statusbar" id="demo-status">
                   <span>就绪 · 智能解压已识别顶层多文件，将自动创建「2026项目交付资料包」目录避免散落</span>
-                  <span class="mono">0.12s 索引完成</span>
+                  <span class="mono">操作演示</span>
                 </div>
               </div>
             </div>
@@ -248,10 +248,10 @@
       <section id="features" class="section">
         <div class="container">
           <div class="section-header reveal">
-            <span class="section-kicker">核心特性</span>
-            <h2 class="section-title">为真实日常痛点而生</h2>
+            <span class="section-kicker">v0.2.0 新功能</span>
+            <h2 class="section-title">从查看文件到批量解压</h2>
             <p class="section-desc">
-              砍掉臃肿的广告弹窗与繁杂按钮，把每一行 Rust 代码都花在速度、准确性与桌面原生细节上。
+              收到资料包，先预览再提取。准备发送大文件时，可以按大小分卷，并在压缩后检查完整性。
             </p>
           </div>
 
@@ -262,20 +262,20 @@
                   <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" />
                 </svg>
               </div>
-              <h3>智能防套娃解压</h3>
+              <h3>在压缩包里翻阅文件</h3>
               <p>
-                解压前自动分析压缩包顶层目录结构：若包内散落多个文件，自动新建同名文件夹防止弄乱桌面；若包内已有唯一根目录，则直接释放，彻底告别「文件夹套文件夹」。
+                双击文件或按空格打开预览。文本可以切换编码，图片可以放大查看细节，PDF 支持翻页、缩放和输入密码。
               </p>
               <div class="smart-compare">
                 <div class="compare-item">
-                  <span class="compare-label">顶层多散落文件</span>
+                  <span class="compare-label">左右方向键</span>
                   <span class="compare-arrow">→</span>
-                  <span class="compare-result">自动建立同名目录</span>
+                  <span class="compare-result">切换可预览的文件</span>
                 </div>
                 <div class="compare-item">
-                  <span class="compare-label">包内已有单根目录</span>
+                  <span class="compare-label">Esc</span>
                   <span class="compare-arrow">→</span>
-                  <span class="compare-result">直接释放绝不套娃</span>
+                  <span class="compare-result">关闭预览，返回原目录</span>
                 </div>
               </div>
             </article>
@@ -291,15 +291,15 @@
                   <path d="M14 18h6" />
                 </svg>
               </div>
-              <h3>跨平台中文防乱码</h3>
+              <h3>打开内层压缩包</h3>
               <p>
-                内置 <code>chardetng</code> + <code>encoding_rs</code> 引擎，自动识别 Windows 与 macOS 互传的 GBK / Big5 / Shift-JIS 与 UTF-8 文件名，还支持工具栏一键切换编码即时重载。
+                最多向内浏览三层。在当前包里搜索文件名，查看所在目录，只提取选中的内容。点击上方包名即可返回外层。
               </p>
               <div class="encoding-pills">
-                <span>UTF-8</span>
-                <span>GBK / GB18030</span>
-                <span>Big5</span>
-                <span>Shift-JIS</span>
+                <span>ZIP</span>
+                <span>7z</span>
+                <span>RAR</span>
+                <span>TAR</span>
               </div>
             </article>
 
@@ -309,9 +309,9 @@
                   <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
                 </svg>
               </div>
-              <h3>Rust + 7zz 双引擎</h3>
+              <h3>一次处理多个压缩包</h3>
               <p>
-                ZIP、7Z、TAR、ZST 等主流格式由原生 Rust 内核高速处理；自动探测系统或内置 <code>7zz</code>，即刻解锁 RAR / RAR5、ISO、DMG、CAB 全格式。
+                拖入多个包，分别解压或解压到同一目录，也能合并压缩或批量测试。任务依次执行，失败后可单独重试。
               </p>
             </article>
 
@@ -322,9 +322,9 @@
                   <path d="m9 12 2 2 4-4" />
                 </svg>
               </div>
-              <h3>安全拦截与纯净过滤</h3>
+              <h3>遇到同名文件，自己选</h3>
               <p>
-                内置 Zip Slip 路径穿越防护，支持 ZIP AES-256 加密，压缩与解压自动跳过 <code>.DS_Store</code>、<code>__MACOSX</code> 与 <code>Thumbs.db</code>。
+                另建目录、自动重命名、跳过或覆盖。结果会区分「已全部跳过」与「部分解压」，显示实际写入量。只要有跳过，就保留源包。
               </p>
             </article>
 
@@ -336,9 +336,9 @@
                   <path d="m14 9 3 3-3 3" />
                 </svg>
               </div>
-              <h3>深度系统与菜单集成</h3>
+              <h3>按大小分卷并校验</h3>
               <p>
-                支持双击弹窗预览、居中实时解压进度条、应用内自定义右键菜单、macOS 访达快速操作、Windows 右键菜单以及签名自动更新。
+                选择预设大小或自定义每卷容量，生成编号的 ZIP 或 7z 分卷。创建分卷或替换旧包时自动校验，普通压缩也可勾选校验。
               </p>
             </article>
           </div>
@@ -350,15 +350,15 @@
         <div class="container">
           <div class="section-header reveal">
             <span class="section-kicker">格式兼容</span>
-            <h2 class="section-title">双引擎覆盖全场景压缩格式</h2>
-            <p class="section-desc">开箱即用满足绝大多数日常格式，按需扩展即可畅通 RAR 与系统镜像文件。</p>
+            <h2 class="section-title">支持哪些压缩格式？</h2>
+            <p class="section-desc">QPack 内置 Rust 和 7-Zip 引擎。遇到中文文件名乱码，可以手动切换编码。</p>
           </div>
 
           <div class="format-panels">
             <div class="format-card reveal">
               <div class="format-card-head">
-                <span class="engine-badge engine-rust">Rust 原生高速引擎</span>
-                <span class="engine-note">开箱即用 · 零外部依赖</span>
+                <span class="engine-badge engine-rust">常用格式</span>
+                <span class="engine-note">压缩、浏览与解压</span>
               </div>
               <div class="format-tags">
                 <span class="fmt-tag">ZIP <small>读 / 写 · AES-256</small></span>
@@ -375,19 +375,16 @@
 
             <div class="format-card reveal">
               <div class="format-card-head">
-                <span class="engine-badge engine-7z">7zz 扩展引擎</span>
-                <span class="engine-note">自动探测系统 7zz / 7z</span>
+                <span class="engine-badge engine-7z">扩展格式与分卷</span>
+                <span class="engine-note">无需另装 7-Zip</span>
               </div>
               <div class="format-tags">
-                <span class="fmt-tag">RAR / RAR5 <small>高速解压</small></span>
+                <span class="fmt-tag">RAR / RAR5 <small>解压</small></span>
                 <span class="fmt-tag">ISO <small>光盘镜像提取</small></span>
-                <span class="fmt-tag">DMG <small>macOS 镜像</small></span>
-                <span class="fmt-tag">CAB <small>Windows 安装柜</small></span>
-              </div>
-              <div class="cli-inline">
-                <span class="cli-prompt">$</span>
-                <code>brew install sevenzip</code>
-                <button type="button" class="copy-btn" data-copy="brew install sevenzip">复制</button>
+                <span class="fmt-tag">DMG <small>macOS 上读 / 写</small></span>
+                <span class="fmt-tag">CAB <small>解压</small></span>
+                <span class="fmt-tag">.zip.001 / .7z.001 <small>读 / 写</small></span>
+                <span class="fmt-tag">传统 ZIP / RAR 分卷 <small>读取</small></span>
               </div>
             </div>
           </div>
@@ -399,8 +396,8 @@
         <div class="container">
           <div class="section-header reveal">
             <span class="section-kicker">立即获取</span>
-            <h2 class="section-title">下载 QPack <span class="version-accent" id="dl-version">v0.1.0</span></h2>
-            <p class="section-desc">小巧安装包，原生体验，支持 macOS 与 Windows 桌面平台。</p>
+            <h2 class="section-title">下载 QPack <span class="version-accent" id="dl-version">v0.2.0</span></h2>
+            <p class="section-desc">以上版本号适用于官网安装包。Microsoft Store 版本以商店页面为准。</p>
           </div>
 
           <div class="download-grid" id="download-grid">
@@ -415,16 +412,16 @@
                   </div>
                   <div>
                     <h3>macOS (Apple Silicon)</h3>
-                    <p>M1 / M2 / M3 / M4 · macOS 12+</p>
+                    <p>Apple M 系列芯片</p>
                   </div>
                 </div>
                 <ul class="dl-specs">
-                  <li>自定义 HiDPI 拖拽安装界面</li>
-                  <li>自动注册访达「快速操作」压缩与解压</li>
-                  <li>原生支持 Retina、深浅色与自动更新</li>
+                  <li>适用于搭载 Apple 芯片的 Mac</li>
+                  <li>打开 DMG，将 QPack 拖入「应用程序」</li>
+                  <li>可在偏好设置中安装访达快速操作</li>
                 </ul>
               </div>
-              <a id="dl-macos-arm64" href="#" class="btn btn-primary btn-block">
+              <a id="dl-macos-arm64" href="./releases/QPack_0.2.0_aarch64.dmg" class="btn btn-primary btn-block">
                 下载 Apple Silicon (.dmg)
               </a>
             </div>
@@ -440,16 +437,16 @@
                   </div>
                   <div>
                     <h3>macOS (Intel)</h3>
-                    <p>Intel x86_64 · macOS 12+</p>
+                    <p>Intel x86_64</p>
                   </div>
                 </div>
                 <ul class="dl-specs">
-                  <li>标准 DMG 安装包，拖拽至应用程序即用</li>
-                  <li>完整支持压缩包关联与双击预览</li>
-                  <li>极低内存占用，冷启动毫秒级响应</li>
+                  <li>适用于搭载 Intel 处理器的 Mac</li>
+                  <li>打开 DMG，将 QPack 拖入「应用程序」</li>
+                  <li>可在偏好设置中安装访达快速操作</li>
                 </ul>
               </div>
-              <a id="dl-macos-x64" href="#" class="btn btn-secondary btn-block">
+              <a id="dl-macos-x64" href="./releases/QPack_0.2.0_x64.dmg" class="btn btn-secondary btn-block">
                 下载 Intel (.dmg)
               </a>
             </div>
@@ -465,13 +462,13 @@
                   </div>
                   <div>
                     <h3>Windows (64 位)</h3>
-                    <p>Windows 10 / 11 (x64)</p>
+                    <p>Windows 10 / 11</p>
                   </div>
                 </div>
                 <ul class="dl-specs">
-                  <li>Microsoft Store 官方签名，纯净免拦截</li>
-                  <li>支持 Windows 11 原生一级级联右键菜单</li>
-                  <li>内置 7-Zip 引擎与多格式压缩包图标</li>
+                  <li>推荐通过 Microsoft Store 安装</li>
+                  <li>官网提供 x64 离线安装包</li>
+                  <li>Windows 11 离线版菜单在「显示更多选项」中</li>
                 </ul>
               </div>
               <div class="dl-actions">
@@ -486,10 +483,10 @@
                 </a>
                 <a
                   id="dl-windows-x64-offline"
-                  href="./releases/QPack_0.1.7_x64-setup.exe"
+                  href="./releases/QPack_0.2.0_x64-setup.exe"
                   class="dl-sub-link"
                 >
-                  或下载离线安装包 (.exe)
+                  或下载 x64 离线包 v0.2.0 (.exe)
                 </a>
               </div>
             </div>
@@ -506,7 +503,7 @@
                 </div>
                 <div>
                   <h3>终端命令行一键安装</h3>
-                  <p>复制下方命令到终端或 PowerShell，自动下载并完成安装</p>
+                  <p>Mac 可选脚本或 Homebrew。若 Homebrew 提示需要信任此应用，可先运行 <code>brew trust --cask qsw745/tap/qpack</code>。Windows x64 独立安装包未签署 Authenticode，推荐通过微软商店安装。</p>
                 </div>
               </div>
               <div class="cli-tabs" role="tablist" aria-label="选择命令行安装方式">
@@ -517,7 +514,7 @@
             </div>
             <div class="terminal-body">
               <span class="term-prompt" id="cli-install-prompt">$</span>
-              <code id="cli-install-cmd">curl -fsSL http://192.168.31.147:8080/install.sh | bash</code>
+              <code id="cli-install-cmd">curl -fsSL https://qisw.top/qpack/install.sh | bash</code>
               <button type="button" class="term-copy-btn" id="cli-install-copy">复制命令</button>
             </div>
           </div>
@@ -530,11 +527,32 @@
           <div class="section-header reveal">
             <span class="section-kicker">使用指南</span>
             <h2 class="section-title">常见问题</h2>
-            <p class="section-desc">快速了解默认软件设置、系统右键菜单与扩展格式支持。</p>
+            <p class="section-desc">查看预览限制、分卷用法和系统右键菜单设置。</p>
           </div>
 
           <div class="faq-list">
             <details class="faq-item reveal" open>
+              <summary>哪些文件可以直接预览？</summary>
+              <p>
+                普通预览上限是 16 MiB，长文本显示前 512 KiB。PDF 单独支持到 64 MiB。内层 ZIP、7z、RAR、TAR 可向内浏览三层，每层最多 512 MiB，一次会话累计最多 1 GiB。超出限制时，可以先单独提取文件。
+              </p>
+            </details>
+
+            <details class="faq-item reveal">
+              <summary>如何解压分卷压缩包？</summary>
+              <p>
+                把同一组的所有分卷放在同一文件夹，保留原来的文件名和编号。从 <code>.zip.001</code> 或 <code>.7z.001</code> 打开编号分卷。如果提示缺卷，补齐缺少的分卷后再试。
+              </p>
+            </details>
+
+            <details class="faq-item reveal">
+              <summary>访达的「快速操作」里找不到 QPack 怎么办？</summary>
+              <p>
+                在 QPack 偏好设置中安装访达菜单，再进入「系统设置 → 通用 → 登录项与扩展」查看访达扩展，开启需要的「使用 QPack」项目。回到访达，右键打开「快速操作」，就可以智能解压、压缩为 ZIP 或 7z、使用高级压缩或测试压缩包。
+              </p>
+            </details>
+
+            <details class="faq-item reveal">
               <summary>在 macOS 上如何把 QPack 设为默认解压缩软件？</summary>
               <p>
                 在访达（Finder）中选中任意 <code>.zip</code>（或 <code>.7z</code> / <code>.rar</code>）文件，按 <code>⌘I</code> 打开「显示简介」→ 展开「打开方式」→ 选择 <strong>QPack</strong> → 点击「全部更改…」即可。此后双击该类压缩包都会直接使用 QPack 打开预览或智能解压。
@@ -542,16 +560,16 @@
             </details>
 
             <details class="faq-item reveal">
-              <summary>Windows 11 右键菜单里在哪里可以看到 QPack？</summary>
+              <summary>在 Windows 11 的右键菜单里，哪里可以找到 QPack？</summary>
               <p>
-                通过 <strong>Microsoft Store</strong> 安装的 QPack 内置原生 COM 扩展，在 Windows 11 上右键文件、文件夹或任意压缩包即可在<strong>一级菜单直接看到「QPack」级联菜单</strong>（智能解压、解压到此处、压缩为 ZIP/7Z 等），无需点击「显示更多选项」。离线 <code>.exe</code> 安装版则可在「显示更多选项」或 <code>Shift + 右键</code> 中使用。
+                使用商店版时，右击文件或文件夹，在一级菜单中查找「QPack」。如果没有看到，或使用的是官网 <code>.exe</code> 离线版，请打开「显示更多选项」查看经典菜单。选中的文件类型会影响可用操作。
               </p>
             </details>
 
             <details class="faq-item reveal">
-              <summary>打开 RAR / ISO / DMG / CAB 需要额外安装 7-Zip 吗？</summary>
+              <summary>智能解压会新建文件夹吗？</summary>
               <p>
-                <strong>完全不需要。</strong>QPack 已内置官方 7-Zip 26.06 跨平台引擎与 macOS 原生 DMG 引擎，安装即可开箱支持 ZIP、7Z、RAR、TAR、GZ、BZ2、XZ、ZST、ISO、DMG、CAB、WIM 等 20+ 种格式，零额外配置。
+                顶层有多个文件时，智能解压会建立与压缩包同名的文件夹，避免文件散落。如果包内已有唯一的顶层文件夹，就直接解压该文件夹。
               </p>
             </details>
           </div>
@@ -579,6 +597,6 @@
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-    <script src="./app.js?v=15"></script>
+    <script src="./app.js?v=0.2.0"></script>
   </body>
 </html>

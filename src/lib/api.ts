@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AppSettings,
+  ArchiveEntry,
   ArchiveInfo,
   CompressFormat,
   CompressOptions,
@@ -11,6 +12,8 @@ import type {
   ExtractResult,
   PendingLaunchPayload,
   SystemIntegrationStatus,
+  VolumeInfo,
+  TestReport,
 } from "../types/archive";
 
 export const api = {
@@ -72,17 +75,20 @@ export const api = {
   compressFiles: (options: CompressOptions) =>
     invoke<CompressResult>("compress_files", { options }),
 
-  previewEntry: (
-    archivePath: string,
-    entryPath: string,
-    password?: string,
-    encoding?: string
-  ) =>
-    invoke<string>("preview_entry", {
-      archivePath,
-      entryPath,
+  inspectVolumes: (path: string) => invoke<VolumeInfo>("inspect_volumes", {path}),
+
+  checkCompressTarget: (path: string) => invoke<boolean>("check_compress_target", { path }),
+
+  testArchive: (path:string, taskId:string, password?:string) =>
+    invoke<TestReport>("test_archive",{path, taskId, password:password ?? null}),
+
+  previewEntry: (archive: ArchiveInfo, entry: ArchiveEntry, password?: string) =>
+    invoke<ArrayBuffer>("preview_entry", {
+      archivePath: archive.path,
+      entryPath: entry.path,
+      entryIndex: entry.index,
       password: password || null,
-      encoding: encoding && encoding !== "auto" ? encoding : null,
+      encoding: archive.detectedEncoding,
     }),
 
   suggestCompressOutput: (paths: string[], format: CompressFormat) =>
@@ -121,7 +127,8 @@ export function formatDuration(ms: number): string {
 export function dirname(fullPath: string): string {
   const normalized = fullPath.replace(/\\/g, "/");
   const idx = normalized.lastIndexOf("/");
-  if (idx <= 0) return fullPath;
+  if (idx < 0) return fullPath;
+  if (idx === 0 || (idx === 2 && normalized[1] === ":")) return fullPath.slice(0, idx + 1);
   return fullPath.slice(0, idx);
 }
 
@@ -130,4 +137,12 @@ export function basename(fullPath: string): string {
   const normalized = fullPath.replace(/\\/g, "/").replace(/\/+$/, "");
   const idx = normalized.lastIndexOf("/");
   return idx === -1 ? normalized : normalized.slice(idx + 1);
+}
+
+export function errorCode(err: unknown): string {
+  return err && typeof err === "object" && "code" in err ? String(err.code) : "";
+}
+
+export function errorMessage(err: unknown): string {
+  return err && typeof err === "object" && "message" in err ? String(err.message) : String(err);
 }

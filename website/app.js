@@ -1,35 +1,11 @@
-/**
- * QPack 官网发布配置（发版时只需更新版本号与对应安装包候选路径）
- */
+// 官网安装包和商店的地址统一取自页面链接，避免回退到不同版本。
 const RELEASE_CONFIG = {
-  version: "v0.1.9",
-  microsoftStoreUrl: "https://apps.microsoft.com/detail/9NHLSGG1BZMZ",
+  version: "v0.2.0",
+  baseUrl: "https://qisw.top/qpack",
   downloads: {
-    "macos-arm64": {
-      osName: "macOS (Apple Silicon)",
-      label: "下载 macOS (Apple Silicon)",
-      candidates: [
-        "./releases/QPack_0.1.9_aarch64.dmg",
-        "./releases/QPack_0.1.8_aarch64.dmg",
-      ],
-    },
-    "macos-x64": {
-      osName: "macOS (Intel)",
-      label: "下载 macOS (Intel)",
-      candidates: [
-        "./releases/QPack_0.1.9_x64.dmg",
-        "./releases/QPack_0.1.8_x64.dmg",
-      ],
-    },
-    "windows-x64": {
-      osName: "Windows 64 位",
-      label: "前往 Microsoft Store 下载",
-      storeUrl: "https://apps.microsoft.com/detail/9NHLSGG1BZMZ",
-      candidates: [
-        "./releases/QPack_0.1.9_x64-setup.exe",
-        "./releases/QPack_0.1.8_x64-setup.exe",
-      ],
-    },
+    "macos-arm64": "macOS (Apple Silicon)",
+    "macos-x64": "macOS (Intel)",
+    "windows-x64": "Windows",
   },
 };
 
@@ -44,13 +20,23 @@ function showToast(message) {
   }, 2400);
 }
 
-function detectPlatform() {
-  const ua = navigator.userAgent.toLowerCase();
-  const platform = (navigator.platform || "").toLowerCase();
-  if (ua.includes("win") || platform.includes("win")) {
-    return "windows-x64";
+function isWindows() {
+  return /^Win/i.test(navigator.platform) || /Windows/i.test(navigator.userAgent);
+}
+
+async function detectPlatform() {
+  if (isWindows()) return "windows-x64";
+  if (!/^Mac/i.test(navigator.platform)) return null;
+
+  // 两类 Mac 都可能报告 MacIntel。无法确定架构时，引导用户按芯片选择。
+  try {
+    const hints = await navigator.userAgentData?.getHighEntropyValues(["architecture"]);
+    if (hints?.architecture === "arm") return "macos-arm64";
+    if (hints?.architecture === "x86") return "macos-x64";
+  } catch {
+    // 浏览器可以禁用架构提示。
   }
-  return "macos-arm64";
+  return null;
 }
 
 function formatBytes(bytes) {
@@ -61,122 +47,75 @@ function formatBytes(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-async function resolveAvailableRelease(candidates) {
-  for (const url of candidates) {
-    try {
-      const res = await fetch(url, { method: "HEAD" });
-      if (res.ok) {
-        const len = Number(res.headers.get("content-length") || 0);
-        return { url, sizeBytes: len > 0 ? len : null };
-      }
-    } catch {
-      // 忽略网络错误，尝试下一个候选文件
-    }
+async function updateInstallerInfo(link, primaryBtn, primaryLabel) {
+  // 只查询当前版本。服务器不支持 HEAD 或网络中断时，保留直接下载链接。
+  let response;
+  try {
+    response = await fetch(link.href, { method: "HEAD" });
+  } catch {
+    return;
   }
-  return null;
+  if (response.status === 404 || response.status === 410) {
+    link.removeAttribute("href");
+    link.setAttribute("aria-disabled", "true");
+    link.textContent = "安装包暂不可用";
+    if (primaryBtn) {
+      primaryBtn.href = "#download";
+      primaryLabel.textContent = "查看其他安装方式";
+    }
+    return;
+  }
+  if (!response.ok) return;
+  const size = formatBytes(Number(response.headers.get("content-length")));
+  if (!size) return;
+  link.textContent = `${link.textContent.trim()} · ${size}`;
+  if (primaryLabel) primaryLabel.textContent += ` · ${size}`;
 }
 
-function markUnavailable(link, platformKey) {
-  const hint =
-    platformKey === "windows-x64"
-      ? "Windows 安装包暂未上传，请稍后再试"
-      : "该芯片架构安装包暂未上传，请先选择其他版本";
-  link.dataset.unavailable = "true";
-  link.style.opacity = "0.68";
-  link.textContent = `${link.textContent.trim()}（待发布）`;
-  link.addEventListener("click", (e) => {
-    e.preventDefault();
-    showToast(hint);
-  });
-}
-
-function initDownloads() {
-  const navVer = document.getElementById("nav-version");
-  const dlVer = document.getElementById("dl-version");
-  if (navVer) navVer.textContent = RELEASE_CONFIG.version;
-  if (dlVer) dlVer.textContent = RELEASE_CONFIG.version;
-
-  const detected = detectPlatform();
+async function initDownloads() {
+  const detected = await detectPlatform();
   const primaryBtn = document.getElementById("primary-download-btn");
   const primaryLabel = document.getElementById("primary-download-label");
   const detectedHint = document.getElementById("detected-os-hint");
-  const primaryInfo = RELEASE_CONFIG.downloads[detected];
-
-  if (primaryLabel && primaryInfo) {
-    primaryLabel.textContent = `${primaryInfo.label} (${RELEASE_CONFIG.version})`;
-  }
-  if (detectedHint && primaryInfo) {
-    detectedHint.innerHTML = `已自动识别你的系统：<strong>${primaryInfo.osName}</strong> · <a href="#download">查看其他平台</a>`;
-  }
-
-  // 把当前操作系统对应的卡片置顶到第一位，并动态切换为主推荐样式
   const grid = document.getElementById("download-grid");
-  const detectedCard = document.querySelector(`.dl-card[data-platform="${detected}"]`);
-  if (grid && detectedCard) {
-    grid.prepend(detectedCard);
-    detectedCard.classList.add("highlighted");
-    const head = detectedCard.querySelector(".dl-head");
-    if (head && !head.querySelector(".rec-badge")) {
-      const badge = document.createElement("span");
-      badge.className = "rec-badge";
-      badge.textContent = "当前系统推荐";
-      head.appendChild(badge);
-    }
+
+  if (detected) {
+    detectedHint.innerHTML = `已识别 <strong>${RELEASE_CONFIG.downloads[detected]}</strong> · <a href="#download">查看其他平台</a>`;
+    const card = grid.querySelector(`.dl-card[data-platform="${detected}"]`);
+    grid.prepend(card);
+    card.classList.add("highlighted");
+    const badge = document.createElement("span");
+    badge.className = "rec-badge";
+    badge.textContent = "当前系统推荐";
+    card.querySelector(".dl-head").appendChild(badge);
+  } else if (/^Mac/i.test(navigator.platform)) {
+    primaryLabel.textContent = "选择 macOS 安装包";
+    detectedHint.innerHTML = '在「关于本机」中查看芯片或处理器 · <a href="#download">选择对应版本</a>';
   }
 
-  Object.entries(RELEASE_CONFIG.downloads).forEach(([key, item]) => {
+  for (const [key, name] of Object.entries(RELEASE_CONFIG.downloads)) {
     const link = document.getElementById(`dl-${key}`);
-    if (!link) return;
+    const recommended = key === detected;
+    link.classList.toggle("btn-primary", recommended);
+    link.classList.toggle("btn-secondary", !recommended);
 
-    // 仅当前系统的下载按钮用主按钮样式，其余平台用次级按钮
-    link.classList.toggle("btn-primary", key === detected);
-    link.classList.toggle("btn-secondary", key !== detected);
-
-    // Windows 平台主按钮直达 Microsoft Store，同时保留离线 .exe 安装包备用链接
-    if (key === "windows-x64" && item.storeUrl) {
-      link.setAttribute("href", item.storeUrl);
-      link.setAttribute("target", "_blank");
-      link.setAttribute("rel", "noopener noreferrer");
-
-      if (key === detected && primaryBtn && primaryLabel) {
-        primaryBtn.setAttribute("href", item.storeUrl);
-        primaryBtn.setAttribute("target", "_blank");
-        primaryBtn.setAttribute("rel", "noopener noreferrer");
-        primaryLabel.textContent = `前往 Microsoft Store 下载 (${RELEASE_CONFIG.version})`;
+    // Windows 主入口始终前往商店，官网版本号和文件大小仅适用于离线包。
+    if (key === "windows-x64") {
+      if (recommended) {
+        primaryBtn.href = link.href;
+        primaryBtn.target = link.target;
+        primaryBtn.rel = link.rel;
+        primaryLabel.textContent = link.textContent.trim();
       }
-
-      const offlineLink = document.getElementById("dl-windows-x64-offline");
-      if (offlineLink) {
-        resolveAvailableRelease(item.candidates).then((found) => {
-          if (found) {
-            offlineLink.setAttribute("href", found.url);
-            const sizeTag = found.sizeBytes ? ` · ${formatBytes(found.sizeBytes)}` : "";
-            offlineLink.textContent = `或下载离线安装包 (.exe${sizeTag})`;
-          } else {
-            offlineLink.style.display = "none";
-          }
-        });
-      }
-      return;
+      updateInstallerInfo(document.getElementById("dl-windows-x64-offline"));
+    } else if (recommended) {
+      primaryBtn.href = link.href;
+      primaryLabel.textContent = `下载 ${name} ${RELEASE_CONFIG.version}`;
+      updateInstallerInfo(link, primaryBtn, primaryLabel);
+    } else {
+      updateInstallerInfo(link);
     }
-
-    link.setAttribute("href", item.candidates[0]);
-    resolveAvailableRelease(item.candidates).then((found) => {
-      if (found) {
-        link.setAttribute("href", found.url);
-        const sizeTag = found.sizeBytes ? ` · ${formatBytes(found.sizeBytes)}` : "";
-        link.textContent = `${link.textContent.trim()}${sizeTag}`;
-
-        // 首屏 Hero 主下载按钮直连当前系统的真实安装包与真实大小
-        if (key === detected && primaryBtn && primaryLabel) {
-          primaryBtn.setAttribute("href", found.url);
-          primaryLabel.textContent = `${item.label} ${RELEASE_CONFIG.version}${sizeTag}`;
-        }
-      } else {
-        markUnavailable(link, key);
-      }
-    });
-  });
+  }
 }
 
 /** 命令行一键安装卡片（支持 macOS curl / Windows PowerShell / Homebrew Cask） */
@@ -187,14 +126,10 @@ function initCliInstaller() {
   const tabs = document.querySelectorAll(".cli-tab");
   if (!cmdEl || !copyBtn || !tabs.length) return;
 
-  const origin =
-    window.location.origin && window.location.origin.startsWith("http")
-      ? window.location.origin
-      : "http://192.168.31.147:8080";
-
+  const { baseUrl } = RELEASE_CONFIG;
   const commands = {
-    macos: { prompt: "$", cmd: `curl -fsSL ${origin}/install.sh | bash` },
-    windows: { prompt: "PS>", cmd: `irm ${origin}/install.ps1 | iex` },
+    macos: { prompt: "$", cmd: `curl -fsSL ${baseUrl}/install.sh | bash` },
+    windows: { prompt: "PS>", cmd: `Invoke-RestMethod ${baseUrl}/install.ps1 | Invoke-Expression` },
     brew: { prompt: "$", cmd: "brew install --cask qsw745/tap/qpack" },
   };
 
@@ -214,7 +149,7 @@ function initCliInstaller() {
     });
   });
 
-  const defaultOs = detectPlatform() === "windows-x64" ? "windows" : "macos";
+  const defaultOs = isWindows() ? "windows" : "macos";
   setActive(defaultOs);
 }
 
@@ -239,8 +174,8 @@ function initShowcaseDemo() {
       if (statusEl) {
         statusEl.firstElementChild.textContent =
           mode === "garbled"
-            ? "传统工具在跨平台打开 GBK 压缩包时的常见乱码效果"
-            : "QPack 已自动识别 GBK / UTF-8 编码，中文文件名完美还原";
+            ? "演示 · 用错误的编码读取中文文件名"
+            : "演示 · 切换到正确的编码，显示中文文件名";
       }
     });
   });

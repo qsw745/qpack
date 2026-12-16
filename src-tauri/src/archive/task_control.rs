@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 struct ControlInner {
     cancelled: AtomicBool,
+    can_pause: AtomicBool,
     paused: Mutex<bool>,
     cond: Condvar,
 }
@@ -30,6 +31,7 @@ impl TaskController {
         Self {
             inner: Arc::new(ControlInner {
                 cancelled: AtomicBool::new(false),
+                can_pause: AtomicBool::new(false),
                 paused: Mutex::new(false),
                 cond: Condvar::new(),
             }),
@@ -92,6 +94,10 @@ pub struct TaskRegistry {
 }
 
 impl TaskRegistry {
+    pub fn is_busy(&self) -> bool {
+        !self.tasks.lock().unwrap().is_empty()
+    }
+
     pub fn register(&self, task_id: &str) -> TaskController {
         let controller = TaskController::new();
         self.tasks
@@ -110,7 +116,15 @@ impl TaskRegistry {
     }
 
     pub fn pause(&self, task_id: &str) -> bool {
-        self.get(task_id).map(|c| c.pause()).is_some()
+        let Some(control) = self.get(task_id) else {
+            return false;
+        };
+        let mut guard = control.inner.paused.lock().unwrap();
+        if control.is_cancelled() || !control.inner.can_pause.load(Ordering::SeqCst) {
+            return false;
+        }
+        *guard = true;
+        true
     }
 
     pub fn resume(&self, task_id: &str) -> bool {
@@ -135,6 +149,7 @@ pub struct ProgressSnapshot {
     pub elapsed_ms: u64,
     pub speed_bps: f64,
     pub paused: bool,
+    pub can_pause: bool,
     pub done: bool,
 }
 
@@ -149,8 +164,10 @@ pub struct ProgressTracker<'a> {
     callback: ProgressCallback<'a>,
     started: Instant,
     paused_total: Duration,
+    phase_started: Duration,
     last_emit: Option<Instant>,
     state: ProgressSnapshot,
+    deferred: bool,
 }
 
 impl<'a> ProgressTracker<'a> {
@@ -160,8 +177,10 @@ impl<'a> ProgressTracker<'a> {
             callback,
             started: Instant::now(),
             paused_total: Duration::ZERO,
+            phase_started: Duration::ZERO,
             last_emit: None,
             state: ProgressSnapshot::default(),
+            deferred: false,
         }
     }
 
@@ -170,9 +189,33 @@ impl<'a> ProgressTracker<'a> {
     }
 
     pub fn set_totals(&mut self, items: usize, bytes: u64) {
+        self.phase_started = self.started.elapsed().saturating_sub(self.paused_total);
+        self.state.current_file.clear();
+        self.state.done = false;
+        self.state.processed_items = 0;
+        self.state.processed_bytes = 0;
+        self.state.current_file_bytes = 0;
+        self.state.current_file_total_bytes = 0;
         self.state.total_items = items;
         self.state.total_bytes = bytes;
         self.emit(true);
+    }
+
+    /// 切换引擎或进入提交阶段时同步刷新按钮和任务注册表的暂停能力。
+    pub(super) fn set_pausable(&mut self, enabled: bool) -> QResult<()> {
+        loop {
+            self.checkpoint()?;
+            let paused = self.control.inner.paused.lock().unwrap();
+            if *paused {
+                continue;
+            }
+            self.control
+                .inner
+                .can_pause
+                .store(enabled, Ordering::SeqCst);
+            self.state.can_pause = enabled;
+            return Ok(());
+        }
     }
 
     /// 检查点：处理暂停（阻塞等待）与取消
@@ -192,10 +235,11 @@ impl<'a> ProgressTracker<'a> {
     }
 
     pub fn begin_file(&mut self, name: &str, size: u64) {
+        let first = self.state.current_file.is_empty();
         self.state.current_file = name.to_string();
         self.state.current_file_bytes = 0;
         self.state.current_file_total_bytes = size;
-        self.emit(false);
+        self.emit(first);
     }
 
     pub fn add_bytes(&mut self, n: u64) {
@@ -213,7 +257,27 @@ impl<'a> ProgressTracker<'a> {
         self.emit(false);
     }
 
+    // 多阶段任务必须在最后的文件提交和校验完成后才能发出 done。
+    pub(super) fn defer_finish(&mut self) {
+        self.deferred = true;
+    }
+
+    pub(super) fn begin_commit(&mut self) -> QResult<()> {
+        self.set_pausable(false)?;
+        self.state.current_file = "正在保存已完成的文件…".into();
+        self.emit(true);
+        self.checkpoint()
+    }
+
+    pub(super) fn commit_finish(&mut self) {
+        self.deferred = false;
+        self.finish();
+    }
+
     pub fn finish(&mut self) {
+        if self.deferred {
+            return;
+        }
         self.state.processed_items = self.state.total_items.max(self.state.processed_items);
         self.state.processed_bytes = self.state.total_bytes.max(self.state.processed_bytes);
         self.state.current_file_bytes = self.state.current_file_total_bytes;
@@ -233,7 +297,7 @@ impl<'a> ProgressTracker<'a> {
         }
         let active = self.started.elapsed().saturating_sub(self.paused_total);
         self.state.elapsed_ms = active.as_millis() as u64;
-        let secs = active.as_secs_f64();
+        let secs = active.saturating_sub(self.phase_started).as_secs_f64();
         self.state.speed_bps = if secs > 0.05 {
             self.state.processed_bytes as f64 / secs
         } else {
@@ -259,7 +323,7 @@ impl<'r, 'a, R: Read> ProgressReader<'r, 'a, R> {
 impl<R: Read> Read for ProgressReader<'_, '_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         if let Err(err) = self.tracker.checkpoint() {
-            return Err(io::Error::new(io::ErrorKind::Other, err.to_string()));
+            return Err(io::Error::other(err.to_string()));
         }
         let n = self.inner.read(buf)?;
         self.tracker.add_bytes(n as u64);

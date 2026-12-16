@@ -1,5 +1,6 @@
 {
   "bundle": {
+    "resources": { "binaries/licenses": "licenses/" },
     "macOS": {
       "files": {
         "Resources/binaries/7zz": "./binaries/macos/7zz",

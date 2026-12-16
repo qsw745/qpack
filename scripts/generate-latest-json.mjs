@@ -1,110 +1,61 @@
 #!/usr/bin/env node
-/**
- * 自动收集已签名的 macOS / Windows 更新产物，复制到 website/releases/ 并生成 Tauri v2 标准 latest.json
- *
- * 用法：
- *   node scripts/generate-latest-json.mjs --base-url http://192.168.31.147:8080/releases --notes "修复双击预览与新增自动更新"
- */
-import crypto from "node:crypto";
+// 从本地已签名的正式包生成清单。用法见 CODE_SIGNING.md。
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { parseArgs } from "node:util";
 
-function sha256File(filePath) {
-  const hash = crypto.createHash("sha256");
-  hash.update(fs.readFileSync(filePath));
-  return hash.digest("hex");
-}
-
-const rootDir = process.cwd();
-const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8"));
-const version = pkg.version;
-
-const args = process.argv.slice(2);
-function getArg(name, fallback) {
-  const idx = args.indexOf(name);
-  return idx !== -1 && args[idx + 1] ? args[idx + 1] : fallback;
-}
-
-const baseUrl = getArg("--base-url", "http://192.168.31.147:8080/releases").replace(/\/$/, "");
-const notes = getArg("--notes", `QPack v${version} 更新`);
-
-const releasesDir = path.join(rootDir, "website", "releases");
-fs.mkdirSync(releasesDir, { recursive: true });
-
-const artifacts = [
-  {
-    platform: "darwin-aarch64",
-    file: path.join(rootDir, "src-tauri/target/release/bundle/macos/QPack.app.tar.gz"),
-    outName: `QPack_${version}_aarch64.app.tar.gz`,
+const { values: args } = parseArgs({
+  options: {
+    dir: { type: "string", default: "website/releases" },
+    "base-url": { type: "string" },
+    notes: { type: "string" },
   },
-  {
-    platform: "windows-x86_64",
-    file: path.join(
-      rootDir,
-      `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/QPack_${version}_x64-setup.exe`
-    ),
-    outName: `QPack_${version}_x64-setup.exe`,
-  },
-];
-
-const platforms = {};
-
-for (const item of artifacts) {
-  const sigFile = `${item.file}.sig`;
-  if (fs.existsSync(item.file) && fs.existsSync(sigFile)) {
-    const destPath = path.join(releasesDir, item.outName);
-    fs.copyFileSync(item.file, destPath);
-    const signature = fs.readFileSync(sigFile, "utf8").trim();
-    platforms[item.platform] = {
-      signature,
-      url: `${baseUrl}/${item.outName}`,
-    };
-    console.log(`✓ 已收录 ${item.platform}: ${item.outName}`);
-  } else {
-    console.log(`- 跳过 ${item.platform}（未找到产物或 .sig 签名文件）`);
-  }
-}
-
-const latestJson = {
-  version,
-  notes,
-  pub_date: new Date().toISOString(),
-  platforms,
+});
+const config = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8"));
+const { version } = JSON.parse(fs.readFileSync("package.json", "utf8"));
+if (version !== config.version) throw new Error("前端与 Tauri 版本号不同");
+const base = args["base-url"] || `https://github.com/qsw745/qpack/releases/download/v${version}`;
+const url = new URL(base.endsWith("/") ? base : base + "/");
+if (url.protocol !== "https:") throw new Error("正式更新包必须使用 HTTPS");
+const exe = `QPack_${version}_x64-setup.exe`;
+const files = {
+  "darwin-aarch64": "QPack_aarch64.app.tar.gz",
+  "darwin-x86_64": "QPack_x64.app.tar.gz",
+  "windows-x86_64": exe,
+  "windows-x86_64-nsis": exe,
+  "windows-x86_64-msi": `QPack_${version}_x64_zh-CN.msi`,
 };
-
-const outJsonPath = path.join(releasesDir, "latest.json");
-fs.writeFileSync(outJsonPath, JSON.stringify(latestJson, null, 2) + "\n", "utf8");
-console.log(`\n>>> 已生成更新清单: ${outJsonPath}`);
-
-// 同步更新 Homebrew Cask (macOS) 与 Scoop Manifest (Windows) 的版本号、地址与 SHA256
-const siteRootUrl = baseUrl.replace(/\/releases$/, "");
-const dmgPath = path.join(releasesDir, `QPack_${version}_aarch64.dmg`);
-if (fs.existsSync(dmgPath)) {
-  const dmgSha = sha256File(dmgPath);
-  const caskPath = path.join(rootDir, "packaging/homebrew/Casks/qpack.rb");
-  if (fs.existsSync(caskPath)) {
-    let cask = fs.readFileSync(caskPath, "utf8");
-    cask = cask
-      .replace(/version ".*?"/, `version "${version}"`)
-      .replace(/sha256 ".*?"/, `sha256 "${dmgSha}"`)
-      .replace(/url ".*?"/, `url "${baseUrl}/QPack_#{version}_aarch64.dmg"`)
-      .replace(/homepage ".*?"/, `homepage "${siteRootUrl}"`);
-    fs.writeFileSync(caskPath, cask, "utf8");
-    console.log(`✓ 已同步更新 Homebrew Cask: ${caskPath}`);
+const platforms = {};
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "qpack-verify-"));
+try {
+  const pub = path.join(tmp, "updater.pub");
+  const sig = path.join(tmp, "archive.minisig");
+  fs.writeFileSync(pub, Buffer.from(config.plugins.updater.pubkey, "base64"));
+  for (const [platform, name] of Object.entries(files)) {
+    const archive = path.join(args.dir, name);
+    const signature = fs.readFileSync(archive + ".sig", "utf8").trim();
+    const decoded = Buffer.from(signature, "base64").toString("utf8");
+    fs.writeFileSync(sig, decoded);
+    execFileSync("minisign", ["-V", "-p", pub, "-m", archive, "-x", sig]);
+    const comment = decoded.split("\n").find(line => line.startsWith("trusted comment: "));
+    if (!comment?.split("\t").includes(`version:${version}`) ||
+        !comment.split("\t").includes(`file:${name}`)) {
+      throw new Error(`签名中的文件名或版本与目标不符 ${name}`);
+    }
+    platforms[platform] = { signature, url: new URL(name, url).href };
   }
-}
-
-const winExePath = path.join(releasesDir, `QPack_${version}_x64-setup.exe`);
-if (fs.existsSync(winExePath)) {
-  const winSha = sha256File(winExePath);
-  const scoopPath = path.join(rootDir, "packaging/scoop/qpack.json");
-  if (fs.existsSync(scoopPath)) {
-    const scoop = JSON.parse(fs.readFileSync(scoopPath, "utf8"));
-    scoop.version = version;
-    scoop.homepage = siteRootUrl;
-    scoop.architecture["64bit"].url = `${baseUrl}/QPack_${version}_x64-setup.exe#/dl.exe`;
-    scoop.architecture["64bit"].hash = winSha;
-    fs.writeFileSync(scoopPath, JSON.stringify(scoop, null, 2) + "\n", "utf8");
-    console.log(`✓ 已同步更新 Scoop Manifest: ${scoopPath}`);
-  }
+  const manifest = {
+    version,
+    notes: args.notes || `QPack v${version} 更新`,
+    pub_date: new Date().toISOString(),
+    platforms,
+  };
+  const output = path.join(args.dir, "latest.json");
+  fs.writeFileSync(output + ".tmp", JSON.stringify(manifest, null, 2) + "\n");
+  fs.renameSync(output + ".tmp", output);
+  console.log("已验证并生成", output);
+} finally {
+  fs.rmSync(tmp, { recursive: true, force: true });
 }

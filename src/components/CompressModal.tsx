@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { targetExtension } from "../lib/jobs";
+import { useEffect, useState, useRef } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   FilePlus2,
@@ -90,33 +91,46 @@ export function CompressModal({ onStartCompress }: CompressModalProps) {
     settings.defaultCompressFormat || "zip"
   );
   const [outputPath, setOutputPath] = useState("");
+  const manual = useRef(false);
+  const [volume, setVolume] = useState("0");
+  const [custom, setCustom] = useState("50");
+  const [verify, setVerify] = useState(false);
   const [level, setLevel] = useState(6);
   const [password, setPassword] = useState("");
   const [excludeJunk, setExcludeJunk] = useState(settings.excludeJunk);
 
   // 每次打开弹窗时应用用户默认压缩格式与垃圾过滤偏好
   useEffect(() => {
+    setPassword("");
     if (!isOpen) return;
+    manual.current = false;
+    setOutputPath("");
+    setVolume("0");
+    setVerify(false);
     setFormat(settings.defaultCompressFormat || "zip");
     setExcludeJunk(settings.excludeJunk);
-    setPassword("");
   }, [isOpen, settings.defaultCompressFormat, settings.excludeJunk]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || manual.current) return;
+    let current = true;
     if (inputs.length > 0) {
       api
         .suggestCompressOutput(inputs, format)
-        .then(setOutputPath)
+        .then(path=>{if(current && !manual.current) setOutputPath(path);})
         .catch(() => {});
     } else {
       setOutputPath("");
     }
+    return () => {current=false;};
   }, [isOpen, inputs, format]);
 
   if (!isOpen) return null;
 
   const supportsEncryption = format === "zip" || format === "seven-z";
+
+  const volumeMB = supportsEncryption ? Number(volume === "custom" ? custom : volume) : 0;
+  const invalidVolume = supportsEncryption && volume !== "0" && (!Number.isSafeInteger(volumeMB) || volumeMB < 1 || volumeMB > 1048576);
 
   const addFiles = async (directory: boolean) => {
     const picked = await open({
@@ -145,18 +159,19 @@ export function CompressModal({ onStartCompress }: CompressModalProps) {
       defaultPath: outputPath || `archive.${extMap[format]}`,
       title: "选择压缩包保存位置",
     });
-    if (chosen) setOutputPath(chosen);
+    if (chosen) {manual.current = true; setOutputPath(chosen);}
   };
 
   const handleStart = () => {
-    if (inputs.length === 0 || !outputPath.trim()) return;
+    if (inputs.length === 0 || !outputPath.trim() || invalidVolume) return;
     const opts: CompressOptions = {
       inputPaths: inputs,
       outputPath: outputPath.trim(),
       format,
       level,
-      password:
-        supportsEncryption && password.trim() ? password.trim() : undefined,
+      password: supportsEncryption && password ? password : undefined,
+      verify: verify || volumeMB > 0,
+      volumeSize: volumeMB ? volumeMB * 1048576 : undefined,
       excludeJunk,
     };
     closeModal();
@@ -173,7 +188,7 @@ export function CompressModal({ onStartCompress }: CompressModalProps) {
         if (e.target === e.currentTarget) closeModal();
       }}
     >
-      <div className="flex w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-950">
+      <div className="flex max-h-[94vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-950">
         {/* 头部 */}
         <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
           <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
@@ -189,7 +204,7 @@ export function CompressModal({ onStartCompress }: CompressModalProps) {
         </div>
 
         {/* 内容 */}
-        <div className="space-y-4 p-5 text-sm">
+        <div className="min-h-0 space-y-4 overflow-y-auto p-5 text-sm">
           {/* 待压缩列表 */}
           <div>
             <div className="mb-2 flex items-center justify-between">
@@ -265,7 +280,11 @@ export function CompressModal({ onStartCompress }: CompressModalProps) {
                 <button
                   key={opt.value}
                   type="button"
-                  onClick={() => setFormat(opt.value)}
+                  onClick={() => {
+                    if (opt.value === format) return;
+                    if (manual.current && outputPath) setOutputPath(targetExtension(outputPath,opt.value));
+                    setFormat(opt.value);
+                  }}
                   title={opt.desc}
                   className={`cursor-pointer rounded-xl border px-2 py-2 text-xs font-medium transition ${
                     format === opt.value
@@ -288,7 +307,7 @@ export function CompressModal({ onStartCompress }: CompressModalProps) {
               <input
                 type="text"
                 value={outputPath}
-                onChange={(e) => setOutputPath(e.target.value)}
+                onChange={(e) => {manual.current = true; setOutputPath(e.target.value);}}
                 placeholder="选择压缩包输出路径..."
                 className="flex-1 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-800 outline-none focus:border-blue-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
               />
@@ -344,6 +363,23 @@ export function CompressModal({ onStartCompress }: CompressModalProps) {
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            {supportsEncryption && <label className="flex items-center gap-2">
+              分卷大小
+              <select className="cursor-pointer rounded-lg border border-zinc-200 bg-transparent px-2 py-1.5 dark:border-zinc-700 dark:bg-zinc-900" value={volume} onChange={e=>setVolume(e.target.value)}>
+                <option value="0">不分卷</option>
+                {[25,100,500,1024,2048,4096].map(n=><option value={n} key={n}>{n<1024 ? n+" MB" : n/1024+" GB"}</option>)}
+                <option value="custom">自定义</option>
+              </select>
+              {volume==="custom" && <><input type="number" aria-label="自定义分卷大小" min={1} max={1048576} step={1} className="w-20 rounded-lg border border-zinc-200 px-2 py-1.5 dark:border-zinc-700" value={custom} onChange={e=>setCustom(e.target.value)}/> MB</>}
+            </label>}
+            <label className="flex cursor-pointer items-center gap-2">
+              <input type="checkbox" className="accent-blue-600" checked={verify || volumeMB>0} disabled={volumeMB>0} onChange={e=>setVerify(e.target.checked)}/>
+              完成后测试完整性
+            </label>
+            {invalidVolume && <p className="text-red-500">请输入 1 到 1048576 之间的整数。</p>}
+            {volumeMB>0 && !invalidVolume && <p className="w-full text-zinc-500">文件按 .001、.002 排序，所有分卷需保存在同一目录。已有同名分卷会被保留。</p>}
+          </div>
           {/* 过滤垃圾文件 */}
           <label className="flex cursor-pointer items-center gap-2 rounded-xl bg-zinc-50 px-3 py-2.5 text-xs text-zinc-600 dark:bg-zinc-900/70 dark:text-zinc-400">
             <input
@@ -368,7 +404,7 @@ export function CompressModal({ onStartCompress }: CompressModalProps) {
           </button>
           <button
             type="button"
-            disabled={inputs.length === 0 || !outputPath.trim()}
+            disabled={inputs.length === 0 || !outputPath.trim() || invalidVolume}
             onClick={handleStart}
             className="cursor-pointer rounded-xl bg-blue-600 px-5 py-2 text-xs font-medium text-white shadow-xs transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
           >

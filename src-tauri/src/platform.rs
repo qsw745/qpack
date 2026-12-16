@@ -240,10 +240,7 @@ pub fn get_integration_status() -> SystemIntegrationStatus {
     #[cfg(target_os = "macos")]
     {
         let installed = macos_services_dir()
-            .map(|d| {
-                d.join("使用 QPack 智能解压.workflow").exists()
-                    && d.join("使用 QPack 压缩为 7Z.workflow").exists()
-            })
+            .map(|d| MACOS_WORKFLOW_NAMES.iter().all(|name| d.join(format!("{name}.workflow")).is_dir()))
             .unwrap_or(false);
         SystemIntegrationStatus {
             platform: "macos".into(),
@@ -255,19 +252,17 @@ pub fn get_integration_status() -> SystemIntegrationStatus {
 
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let installed = Command::new("reg")
-            .args(["query", r"HKCU\Software\Classes\*\shell\QPackMenu"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
+        let installed = windows_classic_menu_installed(&exe);
+        let hint = if is_microsoft_store_build() {
+            "Windows 11 首层菜单由商店安装包注册。更新后若未显示，请重新打开资源管理器窗口。这里的开关仅控制「显示更多选项」中的经典菜单。"
+        } else {
+            "在 Windows 11 中，右击文件或文件夹，选择「显示更多选项」即可找到 QPack。首层菜单由商店版提供。"
+        };
         SystemIntegrationStatus {
             platform: "windows".into(),
             context_menu_installed: installed,
             executable_path: exe,
-            hint: "注册后可在 Windows 资源管理器右键「QPack」级联菜单中选择解压到此处、智能解压、解压到同名文件夹、压缩为 ZIP/7Z 或高级压缩（仅写入当前用户注册表，免管理员权限）。".into(),
+            hint: hint.into(),
         }
     }
 
@@ -330,6 +325,7 @@ pub fn uninstall_context_menu() -> QResult<SystemIntegrationStatus> {
     #[cfg(target_os = "windows")]
     {
         uninstall_windows_context_menu()?;
+        notify_shell_assoc_changed();
     }
 
     Ok(get_integration_status())
@@ -349,6 +345,7 @@ const MACOS_WORKFLOW_NAMES: &[&str] = &[
     "使用 QPack 压缩为 ZIP",
     "使用 QPack 压缩为 7Z",
     "使用 QPack 高级压缩",
+    "使用 QPack 测试压缩包",
 ];
 
 #[cfg(target_os = "macos")]
@@ -647,6 +644,12 @@ fn install_macos_quick_actions() -> QResult<()> {
         &format!("\"{}\" --compress-dialog \"$@\"", escaped_exe),
     )?;
 
+    write_macos_workflow(
+        &dir,
+        "使用 QPack 测试压缩包",
+        &format!("\"{}\" --test \"$@\"", escaped_exe),
+    )?;
+
     // 刷新 macOS Services / 快速操作缓存
     let _ = Command::new("/System/Library/CoreServices/pbs")
         .arg("-flush")
@@ -701,26 +704,32 @@ fn reg_set(key: &str, value_name: Option<&str>, data: &str) -> QResult<()> {
 
 #[cfg(target_os = "windows")]
 fn reg_query_default(key: &str) -> Option<String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let out = Command::new("reg")
-        .args(["query", key, "/ve"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    for line in stdout.lines() {
-        if let Some(pos) = line.find("REG_SZ") {
-            let val = line[pos + 6..].trim();
-            if !val.is_empty() {
-                return Some(val.to_string());
-            }
-        }
-    }
-    None
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(key.strip_prefix("HKCU\\")?)
+        .ok()?
+        .get_value::<String, _>("")
+        .ok()
+        .filter(|value| !value.is_empty())
+}
+
+// MSIX 更新会改变 WindowsApps 下的可执行文件路径。只检查父键会把旧路径误报为可用。
+#[cfg(target_os = "windows")]
+fn windows_classic_menu_installed(exe: &str) -> bool {
+    [
+        ("*", "01_extract_smart", "--extract-smart"),
+        ("*", "05_open", "--open"),
+        ("*", "08_compress_dialog", "--compress-dialog"),
+        ("*", "09_test", "--test"),
+        ("Directory", "01_compress_zip", "--compress-zip"),
+        ("Directory", "03_compress_dialog", "--compress-dialog"),
+    ]
+    .iter()
+    .all(|(kind, item, flag)| {
+        let key = format!(r"HKCU\Software\Classes\{kind}\shell\QPackMenu\shell\{item}\command");
+        let expected = format!(r#""{exe}" {flag} "%1""#);
+        reg_query_default(&key).is_some_and(|command| command.eq_ignore_ascii_case(&expected))
+    })
 }
 
 #[cfg(target_os = "windows")]
@@ -819,15 +828,15 @@ fn register_windows_file_icons(force: bool) -> QResult<()> {
             "QPack.zst",
             "QPack Zstandard 压缩包",
             "file-zst.ico",
-            &["zst", "tzst"],
+            &["zst", "zstd", "tzst"],
         ),
         (
             "QPack.archive",
             "QPack 压缩包",
             "file-archive.ico",
             &[
-                "bz2", "tbz2", "xz", "txz", "iso", "cab", "dmg", "wim", "rpm", "deb", "lzh",
-                "arj", "cpio",
+                "bz2", "tbz", "tbz2", "xz", "txz", "iso", "cab", "dmg", "wim", "esd", "rpm",
+                "deb", "lzh", "lha", "arj", "cpio", "z01", "r00",
             ],
         ),
     ];
@@ -921,7 +930,7 @@ fn install_windows_context_menu() -> QResult<()> {
             "解压到其他文件夹...",
             format!("\"{}\" --extract-to \"%1\"", exe),
         ),
-        ("05_open", "用 QPack 打开...", format!("\"{}\" \"%1\"", exe)),
+        ("05_open", "用 QPack 打开...", format!("\"{}\" --open \"%1\"", exe)),
         (
             "06_compress_zip",
             "压缩为 ZIP",
@@ -937,6 +946,7 @@ fn install_windows_context_menu() -> QResult<()> {
             "添加到压缩包...",
             format!("\"{}\" --compress-dialog \"%1\"", exe),
         ),
+        ("09_test", "测试压缩包", format!("\"{}\" --test \"%1\"", exe)),
     ];
 
     let dir_items = vec![
@@ -967,7 +977,7 @@ fn install_windows_context_menu() -> QResult<()> {
         &icon_val,
         &dir_items,
     )?;
-
+    notify_shell_assoc_changed();
     Ok(())
 }
 

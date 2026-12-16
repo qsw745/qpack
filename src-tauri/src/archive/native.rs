@@ -8,28 +8,87 @@ use crate::models::{
 };
 use bzip2::read::BzDecoder;
 use bzip2::write::BzEncoder;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Local, TimeZone, Timelike, Utc};
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 use walkdir::WalkDir;
 use xz2::read::XzDecoder;
 use xz2::write::XzEncoder;
 use zip::write::SimpleFileOptions;
 use zip::{AesMode, CompressionMethod, ZipArchive, ZipWriter};
 
+/// 只恢复普通权限位，保留文件可执行标记。
+pub(super) fn unix_mode(meta: &fs::Metadata) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        Some(meta.permissions().mode() & 0o777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        None
+    }
+}
+
+pub(super) fn restore_file_metadata(
+    path: &Path,
+    modified: Option<SystemTime>,
+    mode: Option<u32>,
+) -> QResult<()> {
+    if let Some(when) = modified {
+        filetime::set_file_mtime(path, filetime::FileTime::from_system_time(when))?;
+    }
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        use std::os::unix::fs::PermissionsExt;
+        // 对 000 等缺省模式沿用默认权限，避免解压后本人无法读取。
+        if mode & 0o777 != 0 {
+            fs::set_permissions(path, fs::Permissions::from_mode((mode & 0o777) | 0o400))?;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    Ok(())
+}
+
+fn zip_modified(dt: Option<zip::DateTime>) -> Option<SystemTime> {
+    let dt = dt?;
+    Local
+        .with_ymd_and_hms(
+            dt.year().into(),
+            dt.month().into(),
+            dt.day().into(),
+            dt.hour().into(),
+            dt.minute().into(),
+            dt.second().into(),
+        )
+        .earliest()
+        .map(Into::into)
+}
+
+fn zip_datetime(time: SystemTime) -> Option<zip::DateTime> {
+    let dt = DateTime::<Local>::from(time);
+    zip::DateTime::from_date_and_time(
+        u16::try_from(dt.year()).ok()?,
+        dt.month() as u8,
+        dt.day() as u8,
+        dt.hour() as u8,
+        dt.minute() as u8,
+        dt.second() as u8,
+    )
+    .ok()
+}
+
 /// 提取路径最后一段作为展示文件名
 fn entry_display_name(path: &str) -> String {
     let trimmed = path.trim_end_matches('/');
-    trimmed
-        .rsplit('/')
-        .next()
-        .unwrap_or(trimmed)
-        .to_string()
+    trimmed.rsplit('/').next().unwrap_or(trimmed).to_string()
 }
 
 /// 将 zip::DateTime 格式化为可读时间字符串
@@ -53,8 +112,12 @@ fn format_unix_time(ts: u64) -> Option<String> {
 }
 
 /// 判断 7z 错误是否由缺少密码或密码错误导致
-fn map_sevenz_error(err: sevenz_rust::Error) -> QPackError {
+pub(super) fn map_sevenz_error(err: sevenz_rust::Error) -> QPackError {
     match &err {
+        sevenz_rust::Error::ChecksumVerificationFailed
+        | sevenz_rust::Error::NextHeaderCrcMismatch => {
+            return QPackError::Corrupt("7z 校验值不匹配".into());
+        }
         sevenz_rust::Error::PasswordRequired | sevenz_rust::Error::MaybeBadPassword(_) => {
             return QPackError::InvalidPassword;
         }
@@ -62,13 +125,10 @@ fn map_sevenz_error(err: sevenz_rust::Error) -> QPackError {
     }
     let msg = err.to_string();
     let lower = msg.to_lowercase();
-    if lower.contains("password")
-        || lower.contains("aes")
-        || lower.contains("decrypt")
-        || lower.contains("crc")
-        || lower.contains("checksum")
-    {
+    if lower.contains("password") || lower.contains("aes") || lower.contains("decrypt") {
         QPackError::InvalidPassword
+    } else if lower.contains("crc") || lower.contains("checksum") {
+        QPackError::Corrupt("7z 校验值不匹配".into())
     } else {
         QPackError::ArchiveError(msg)
     }
@@ -96,7 +156,7 @@ pub fn inspect_zip(
     path: &Path,
     override_encoding: Option<&str>,
 ) -> QResult<(Vec<ArchiveEntry>, String)> {
-    let file = File::open(path)?;
+    let file = super::volumes::ZipReader::open(path)?;
     let mut archive = ZipArchive::new(file).map_err(|e| QPackError::ArchiveError(e.to_string()))?;
 
     let mut raw_names: Vec<Vec<u8>> = Vec::with_capacity(archive.len());
@@ -134,7 +194,7 @@ pub fn inspect_zip(
 }
 
 /// 解压 ZIP（支持编码修复、密码、部分提取、防 Zip Slip、字节级进度、暂停/取消）
-pub fn extract_zip(
+pub(super) fn extract_zip(
     archive_path: &Path,
     output_dir: &Path,
     options: &ExtractOptions,
@@ -146,7 +206,7 @@ pub fn extract_zip(
 
     fs::create_dir_all(output_dir)?;
 
-    let file = File::open(archive_path)?;
+    let file = super::volumes::ZipReader::open(archive_path)?;
     let mut archive = ZipArchive::new(file).map_err(|e| QPackError::ArchiveError(e.to_string()))?;
 
     let target_entries: Vec<&ArchiveEntry> = entries
@@ -204,7 +264,25 @@ pub fn extract_zip(
                 .map_err(|e| QPackError::ArchiveError(e.to_string()))?
         };
 
-        let copied = extract_stream_to_file(&dest_path, &mut entry, tracker)?;
+        if !entry.is_file() {
+            return Err(QPackError::UnsupportedFormat(format!(
+                "链接条目 {}",
+                meta.path
+            )));
+        }
+        let copied =
+            extract_stream_to_file(&dest_path, &mut entry, tracker).map_err(|e| match e {
+                QPackError::Corrupt(msg) => QPackError::Corrupt(format!("「{}」{msg}", meta.path)),
+                e => e,
+            })?;
+        if copied != meta.size {
+            return Err(QPackError::Corrupt(meta.path.clone()));
+        }
+        restore_file_metadata(
+            &dest_path,
+            zip_modified(entry.last_modified()),
+            entry.unix_mode(),
+        )?;
         extracted_files += 1;
         extracted_bytes += copied;
         tracker.finish_file();
@@ -219,18 +297,19 @@ pub fn extract_zip(
         elapsed_ms: started.elapsed().as_millis() as u64,
         primary_target: None,
         primary_target_is_dir: true,
+        ..Default::default()
     })
 }
 
-/// 打开 TAR 系列流读取器
-fn open_tar_reader(path: &Path, format: ArchiveFormat) -> QResult<Box<dyn Read>> {
+/// 打开 TAR 或单文件压缩流读取器
+pub(super) fn open_stream_reader(path: &Path, format: ArchiveFormat) -> QResult<Box<dyn Read>> {
     let file = File::open(path)?;
     let reader: Box<dyn Read> = match format {
         ArchiveFormat::Tar => Box::new(file),
-        ArchiveFormat::TarGz => Box::new(GzDecoder::new(file)),
-        ArchiveFormat::TarBz2 => Box::new(BzDecoder::new(file)),
-        ArchiveFormat::TarXz => Box::new(XzDecoder::new(file)),
-        ArchiveFormat::TarZst => Box::new(
+        ArchiveFormat::TarGz | ArchiveFormat::Gz => Box::new(GzDecoder::new(file)),
+        ArchiveFormat::TarBz2 | ArchiveFormat::Bz2 => Box::new(BzDecoder::new(file)),
+        ArchiveFormat::TarXz | ArchiveFormat::Xz => Box::new(XzDecoder::new(file)),
+        ArchiveFormat::TarZst | ArchiveFormat::Zst => Box::new(
             zstd::stream::read::Decoder::new(file)
                 .map_err(|e| QPackError::ArchiveError(e.to_string()))?,
         ),
@@ -245,7 +324,7 @@ pub fn inspect_tar(
     format: ArchiveFormat,
     override_encoding: Option<&str>,
 ) -> QResult<(Vec<ArchiveEntry>, String)> {
-    let reader = open_tar_reader(path, format)?;
+    let reader = open_stream_reader(path, format)?;
     let mut archive = tar::Archive::new(reader);
 
     let mut raw_entries = Vec::new();
@@ -289,7 +368,7 @@ pub fn inspect_tar(
 }
 
 /// 解压 TAR 系列压缩包（支持字节级进度、暂停/取消）
-pub fn extract_tar(
+pub(super) fn extract_tar(
     archive_path: &Path,
     format: ArchiveFormat,
     output_dir: &Path,
@@ -314,7 +393,7 @@ pub fn extract_tar(
 
     fs::create_dir_all(output_dir)?;
 
-    let reader = open_tar_reader(archive_path, format)?;
+    let reader = open_stream_reader(archive_path, format)?;
     let mut archive = tar::Archive::new(reader);
 
     let mut extracted_files = 0usize;
@@ -328,14 +407,12 @@ pub fn extract_tar(
         tracker.checkpoint()?;
         let mut entry = item.map_err(|e| QPackError::ArchiveError(e.to_string()))?;
         let meta_entry = all_entries.get(idx);
-        let meta_path = meta_entry
-            .map(|e| e.path.clone())
-            .unwrap_or_else(|| {
-                entry
-                    .path()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            });
+        let meta_path = meta_entry.map(|e| e.path.clone()).unwrap_or_else(|| {
+            entry
+                .path()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        });
 
         if !matches_selection(&meta_path, &selection) {
             continue;
@@ -362,7 +439,19 @@ pub fn extract_tar(
             continue;
         }
 
+        if !entry.header().entry_type().is_file() {
+            return Err(QPackError::UnsupportedFormat(format!(
+                "特殊条目 {meta_path}"
+            )));
+        }
         let copied = extract_stream_to_file(&dest_path, &mut entry, tracker)?;
+        if copied != entry_size {
+            return Err(QPackError::Corrupt(meta_path));
+        }
+        let modified = entry.header().mtime().ok().and_then(|sec| {
+            SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(sec))
+        });
+        restore_file_metadata(&dest_path, modified, entry.header().mode().ok())?;
         extracted_files += 1;
         extracted_bytes += copied;
         tracker.finish_file();
@@ -377,6 +466,7 @@ pub fn extract_tar(
         elapsed_ms: started.elapsed().as_millis() as u64,
         primary_target: None,
         primary_target_is_dir: true,
+        ..Default::default()
     })
 }
 
@@ -404,7 +494,7 @@ pub fn inspect_single_stream(path: &Path) -> QResult<(Vec<ArchiveEntry>, String)
 }
 
 /// 解压单文件流格式（.gz / .bz2 / .xz / .zst），按压缩输入字节追踪进度并支持暂停/取消
-pub fn extract_single_stream(
+pub(super) fn extract_single_stream(
     archive_path: &Path,
     format: ArchiveFormat,
     output_dir: &Path,
@@ -466,6 +556,7 @@ pub fn extract_single_stream(
                     elapsed_ms: started.elapsed().as_millis() as u64,
                     primary_target: None,
                     primary_target_is_dir: false,
+                    ..Default::default()
                 });
             }
             Err(err) => {
@@ -489,6 +580,7 @@ pub fn extract_single_stream(
         elapsed_ms: started.elapsed().as_millis() as u64,
         primary_target: None,
         primary_target_is_dir: false,
+        ..Default::default()
     })
 }
 
@@ -524,7 +616,11 @@ pub fn inspect_sevenz_native(
                 is_dir: f.is_directory(),
                 size: f.size(),
                 compressed_size: f.size(),
-                modified: None,
+                modified: f.has_last_modified_date.then(|| {
+                    DateTime::<Utc>::from(SystemTime::from(f.last_modified_date()))
+                        .format("%Y-%m-%d %H:%M:%S")
+                        .to_string()
+                }),
                 encrypted: has_aes_block && !f.is_directory(),
                 index,
             }
@@ -534,8 +630,27 @@ pub fn inspect_sevenz_native(
     Ok((entries, "UTF-8".to_string()))
 }
 
+// 跳过固实压缩块中的未选条目时也要处理暂停、取消和读取失败。
+fn skip_solid_entry(
+    reader: &mut dyn Read,
+    tracker: &mut ProgressTracker,
+) -> Result<(), sevenz_rust::Error> {
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        tracker
+            .checkpoint()
+            .map_err(|e| sevenz_rust::Error::other(e.to_string()))?;
+        match reader.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
 /// 解压 7Z 压缩包（纯 Rust sevenz-rust，支持部分提取、AES-256 密码、字节级进度、暂停/取消）
-pub fn extract_sevenz_native(
+pub(super) fn extract_sevenz_native(
     archive_path: &Path,
     output_dir: &Path,
     options: &ExtractOptions,
@@ -589,11 +704,15 @@ pub fn extract_sevenz_native(
         let clean_path = entry.name().replace('\\', "/");
         if !matches_selection(&clean_path, &selection) {
             // 需消耗当前条目流以保持 solid block 解码同步
-            let _ = io::copy(data_reader, &mut io::sink());
+            skip_solid_entry(data_reader, tracker)?;
             return Ok(true);
         }
 
-        let entry_size = if entry.is_directory() { 0 } else { entry.size() };
+        let entry_size = if entry.is_directory() {
+            0
+        } else {
+            entry.size()
+        };
         tracker.begin_file(&clean_path, entry_size);
 
         let dest_path = safe_join(output_dir, &clean_path)
@@ -610,7 +729,7 @@ pub fn extract_sevenz_native(
         }
 
         if dest_path.exists() && !options.overwrite {
-            let _ = io::copy(data_reader, &mut io::sink());
+            skip_solid_entry(data_reader, tracker)?;
             tracker.add_bytes(entry_size);
             tracker.finish_file();
             return Ok(true);
@@ -618,6 +737,13 @@ pub fn extract_sevenz_native(
 
         match extract_stream_to_file(&dest_path, data_reader, tracker) {
             Ok(copied) => {
+                let modified = entry
+                    .has_last_modified_date
+                    .then(|| SystemTime::from(entry.last_modified_date()));
+                let mode = (entry.has_windows_attributes && entry.windows_attributes & 0x8000 != 0)
+                    .then_some(entry.windows_attributes >> 16);
+                restore_file_metadata(&dest_path, modified, mode)
+                    .map_err(|e| sevenz_rust::Error::other(e.to_string()))?;
                 extracted_files += 1;
                 extracted_bytes += copied;
                 tracker.finish_file();
@@ -667,28 +793,19 @@ pub fn extract_sevenz_native(
         elapsed_ms: started.elapsed().as_millis() as u64,
         primary_target: None,
         primary_target_is_dir: true,
+        ..Default::default()
     })
 }
 
 /// 收集待压缩的文件清单：(磁盘真实路径, 压缩包内相对路径, 是否目录, 文件大小)
-fn collect_input_files(
-    input_paths: &[String],
-    exclude_junk: bool,
+pub(super) fn collect_input_files(
+    options: &CompressOptions,
+    tracker: &mut ProgressTracker,
 ) -> QResult<Vec<(PathBuf, String, bool, u64)>> {
     let mut items = Vec::new();
-
-    for raw in input_paths {
-        let root = PathBuf::from(raw);
-        if !root.exists() {
-            return Err(QPackError::NotFound(raw.clone()));
-        }
-
-        let base_name = root
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or("item")
-            .to_string();
-
+    let exclude_junk = options.exclude_junk;
+    for (root, base_name) in super::smart::input_roots(&options.input_paths, options.auto_rename)? {
+        tracker.checkpoint()?;
         if root.is_file() {
             if exclude_junk && is_system_junk(&base_name) {
                 continue;
@@ -697,6 +814,7 @@ fn collect_input_files(
             items.push((root, base_name, false, size));
         } else {
             for entry in WalkDir::new(&root) {
+                tracker.checkpoint()?;
                 let entry = entry.map_err(|e| QPackError::ArchiveError(e.to_string()))?;
                 let path = entry.path().to_path_buf();
                 let rel = path
@@ -706,11 +824,7 @@ fn collect_input_files(
                 let archive_path = if rel.as_os_str().is_empty() {
                     base_name.clone()
                 } else {
-                    format!(
-                        "{}/{}",
-                        base_name,
-                        rel.to_string_lossy().replace('\\', "/")
-                    )
+                    format!("{}/{}", base_name, rel.to_string_lossy().replace('\\', "/"))
                 };
 
                 if exclude_junk && is_system_junk(&archive_path) {
@@ -721,7 +835,7 @@ fn collect_input_files(
                 let size = if is_dir {
                     0
                 } else {
-                    fs::metadata(&path).map(|m| m.len()).unwrap_or(0)
+                    fs::metadata(&path)?.len()
                 };
                 items.push((path, archive_path, is_dir, size));
             }
@@ -732,22 +846,17 @@ fn collect_input_files(
 }
 
 /// 执行压缩（支持 ZIP / 7Z / TAR.GZ / TAR.ZST / TAR，含 7z AES-256 加密、字节进度、暂停/取消清理）
-pub fn compress_native(
+pub(super) fn compress_native(
     options: &CompressOptions,
     tracker: &mut ProgressTracker,
 ) -> QResult<CompressResult> {
-    let output_path = PathBuf::from(&options.output_path);
-    match compress_native_inner(options, &output_path, tracker) {
-        Ok(res) => Ok(res),
-        Err(err) => {
-            let _ = fs::remove_file(&output_path);
-            if tracker.is_cancelled() {
-                Err(QPackError::Cancelled)
-            } else {
-                Err(err)
-            }
+    compress_native_inner(options, Path::new(&options.output_path), tracker).map_err(|err| {
+        if tracker.is_cancelled() {
+            QPackError::Cancelled
+        } else {
+            err
         }
-    }
+    })
 }
 
 fn compress_native_inner(
@@ -756,7 +865,7 @@ fn compress_native_inner(
     tracker: &mut ProgressTracker,
 ) -> QResult<CompressResult> {
     let started = Instant::now();
-    let items = collect_input_files(&options.input_paths, options.exclude_junk)?;
+    let items = collect_input_files(options, tracker)?;
     if items.is_empty() {
         return Err(QPackError::ArchiveError("没有可压缩的有效文件".into()));
     }
@@ -771,6 +880,15 @@ fn compress_native_inner(
         .filter(|(_, _, is_dir, _)| !*is_dir)
         .map(|(_, _, _, sz)| *sz)
         .sum();
+    // 未压缩的 ZIP / TAR 至少需要源数据大小，压缩格式以实际写入错误为准。
+    let minimum = if options.format == CompressFormat::Tar
+        || (options.format == CompressFormat::Zip && options.level == 0)
+    {
+        total_bytes
+    } else {
+        total_bytes.min(1024 * 1024)
+    };
+    super::transaction::ensure_space(output_path.parent().unwrap_or(Path::new(".")), minimum)?;
     tracker.set_totals(total_items, total_bytes);
 
     let mut input_files = 0usize;
@@ -792,7 +910,10 @@ fn compress_native_inner(
                 tracker.checkpoint()?;
                 tracker.begin_file(arc_path, if *is_dir { 0 } else { *size });
 
+                let meta = fs::metadata(disk_path)?;
                 let mut file_opts = SimpleFileOptions::default()
+                    // 为不可压缩内容和 AES 头尾开销预留空间，避免 4 GiB 边界溢出。
+                    .large_file(*size >= u32::MAX as u64 - (32 << 20))
                     .compression_method(method)
                     .compression_level(if options.level == 0 {
                         None
@@ -800,6 +921,12 @@ fn compress_native_inner(
                         Some(level)
                     });
 
+                if let Some(when) = meta.modified().ok().and_then(zip_datetime) {
+                    file_opts = file_opts.last_modified_time(when);
+                }
+                if let Some(mode) = unix_mode(&meta) {
+                    file_opts = file_opts.unix_permissions(mode);
+                }
                 if let Some(pwd) = options.password.as_deref().filter(|p| !p.is_empty()) {
                     file_opts = file_opts.with_aes_encryption(AesMode::Aes256, pwd);
                 }
@@ -835,66 +962,74 @@ fn compress_native_inner(
         | CompressFormat::TarBz2
         | CompressFormat::TarXz
         | CompressFormat::TarZst => {
-            let file = File::create(output_path)?;
+            let mut file = File::create(output_path)?;
             let level = options.level.min(9) as u32;
 
-            let encoder: Box<dyn Write> = match options.format {
-                CompressFormat::Tar => Box::new(file),
-                CompressFormat::TarGz => Box::new(GzEncoder::new(file, Compression::new(level))),
-                CompressFormat::TarBz2 => {
-                    let bz_level = bzip2::Compression::new(level.clamp(1, 9));
-                    Box::new(BzEncoder::new(file, bz_level))
+            let mut write_tar = |encoder: &mut dyn Write| -> QResult<()> {
+                let mut tar_builder = tar::Builder::new(encoder);
+                for (disk_path, arc_path, is_dir, size) in &items {
+                    tracker.checkpoint()?;
+                    tracker.begin_file(arc_path, if *is_dir { 0 } else { *size });
+
+                    if *is_dir {
+                        tar_builder
+                            .append_dir(arc_path, disk_path)
+                            .map_err(|e| QPackError::ArchiveError(e.to_string()))?;
+                    } else {
+                        let meta = fs::metadata(disk_path)?;
+                        let mut header = tar::Header::new_gnu();
+                        header.set_metadata(&meta);
+                        header.set_cksum();
+
+                        let src = File::open(disk_path)?;
+                        let mut reader = ProgressReader::new(src, tracker);
+                        tar_builder
+                            .append_data(&mut header, arc_path, &mut reader)
+                            .map_err(|e| {
+                                if tracker.is_cancelled() {
+                                    QPackError::Cancelled
+                                } else {
+                                    QPackError::ArchiveError(e.to_string())
+                                }
+                            })?;
+                        input_files += 1;
+                        original_bytes += *size;
+                    }
+                    tracker.finish_file();
                 }
-                CompressFormat::TarXz => Box::new(XzEncoder::new(file, level.clamp(0, 9))),
+
+                tar_builder
+                    .finish()
+                    .map_err(|e| QPackError::ArchiveError(e.to_string()))?;
+                Ok(())
+            };
+            // 显式完成每个编码器，确保尾部写入失败不会被 Drop 吞掉。
+            match options.format {
+                CompressFormat::Tar => write_tar(&mut file)?,
+                CompressFormat::TarGz => {
+                    let mut encoder = GzEncoder::new(file, Compression::new(level));
+                    write_tar(&mut encoder)?;
+                    encoder.finish()?;
+                }
+                CompressFormat::TarBz2 => {
+                    let mut encoder =
+                        BzEncoder::new(file, bzip2::Compression::new(level.clamp(1, 9)));
+                    write_tar(&mut encoder)?;
+                    encoder.finish()?;
+                }
+                CompressFormat::TarXz => {
+                    let mut encoder = XzEncoder::new(file, level);
+                    write_tar(&mut encoder)?;
+                    encoder.finish()?;
+                }
                 CompressFormat::TarZst => {
-                    let zstd_level = (options.level.min(9) as i32 * 2).max(1);
-                    let enc = zstd::stream::write::Encoder::new(file, zstd_level)
-                        .map_err(|e| QPackError::ArchiveError(e.to_string()))?
-                        .auto_finish();
-                    Box::new(enc)
+                    let mut encoder =
+                        zstd::stream::write::Encoder::new(file, (level as i32 * 2).max(1))?;
+                    write_tar(&mut encoder)?;
+                    encoder.finish()?;
                 }
                 _ => unreachable!(),
-            };
-
-            let mut tar_builder = tar::Builder::new(encoder);
-            for (disk_path, arc_path, is_dir, size) in &items {
-                tracker.checkpoint()?;
-                tracker.begin_file(arc_path, if *is_dir { 0 } else { *size });
-
-                if *is_dir {
-                    tar_builder
-                        .append_dir(arc_path, disk_path)
-                        .map_err(|e| QPackError::ArchiveError(e.to_string()))?;
-                } else {
-                    let meta = fs::metadata(disk_path)?;
-                    let mut header = tar::Header::new_gnu();
-                    header.set_metadata(&meta);
-                    header.set_cksum();
-
-                    let src = File::open(disk_path)?;
-                    let mut reader = ProgressReader::new(src, tracker);
-                    tar_builder
-                        .append_data(&mut header, arc_path, &mut reader)
-                        .map_err(|e| {
-                            if tracker.is_cancelled() {
-                                QPackError::Cancelled
-                            } else {
-                                QPackError::ArchiveError(e.to_string())
-                            }
-                        })?;
-                    input_files += 1;
-                    original_bytes += *size;
-                }
-                tracker.finish_file();
             }
-
-            tar_builder
-                .finish()
-                .map_err(|e| QPackError::ArchiveError(e.to_string()))?;
-            let mut inner = tar_builder
-                .into_inner()
-                .map_err(|e| QPackError::ArchiveError(e.to_string()))?;
-            inner.flush()?;
         }
 
         CompressFormat::SevenZ => {
@@ -923,9 +1058,13 @@ fn compress_native_inner(
                         .push_archive_entry::<&[u8]>(entry, None)
                         .map_err(|e| QPackError::ArchiveError(e.to_string()))?;
                 } else {
-                    let entry =
+                    let mut entry =
                         sevenz_rust::SevenZArchiveEntry::from_path(disk_path, arc_path.clone());
                     let src = File::open(disk_path)?;
+                    if let Some(mode) = unix_mode(&src.metadata()?) {
+                        entry.has_windows_attributes = true;
+                        entry.windows_attributes = ((0o100000 | mode) << 16) | 0x8020;
+                    }
                     let reader = ProgressReader::new(src, tracker);
                     writer
                         .push_archive_entry(entry, Some(reader))
@@ -962,6 +1101,7 @@ fn compress_native_inner(
         input_files,
         original_bytes,
         archive_bytes,
+        output_paths: vec![],
         elapsed_ms: started.elapsed().as_millis() as u64,
     })
 }

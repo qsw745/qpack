@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "QPack",
-  "version": "0.1.9",
+  "version": "0.2.0",
   "identifier": "com.qpack.app",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -110,14 +110,14 @@
         "role": "Editor"
       },
       {
-        "ext": ["zst", "tzst"],
+        "ext": ["zst", "zstd", "tzst"],
         "name": "QPack.zst",
         "description": "QPack Zstandard 压缩包",
         "mimeType": "application/zstd",
         "role": "Editor"
       },
       {
-        "ext": ["bz2", "tbz2", "xz", "txz", "iso", "cab", "dmg", "wim", "rpm", "deb", "lzh", "arj", "cpio"],
+        "ext": ["bz2", "tbz", "tbz2", "xz", "txz", "iso", "cab", "dmg", "wim", "esd", "rpm", "deb", "lzh", "lha", "arj", "cpio", "z01", "r00"],
         "name": "QPack.archive",
         "description": "QPack 压缩包",
         "role": "Editor"

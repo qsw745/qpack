@@ -109,10 +109,33 @@ impl ArchiveFormat {
     /// 去除压缩包扩展名，生成默认解压目录名
     pub fn strip_archive_extension(file_name: &str) -> String {
         let lower = file_name.to_lowercase();
+        // 数字分卷与 .partNN.rar 解压到不带卷号的同名文件夹。
+        if let Some((base, number)) = lower.rsplit_once('.') {
+            if number.len() >= 3
+                && number.bytes().all(|n| n.is_ascii_digit())
+                && (base.ends_with(".zip") || base.ends_with(".7z"))
+            {
+                return Self::strip_archive_extension(
+                    &file_name[..file_name.len() - number.len() - 1],
+                );
+            }
+        }
+        if let Some((_, number)) = lower
+            .strip_suffix(".rar")
+            .and_then(|s| s.rsplit_once(".part"))
+        {
+            if !number.is_empty()
+                && number.bytes().all(|n| n.is_ascii_digit())
+                && file_name.len() > 9 + number.len()
+            {
+                return file_name[..file_name.len() - number.len() - 9].to_owned();
+            }
+        }
         for suffix in &[
-            ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tgz", ".tbz2", ".tbz", ".txz",
-            ".tzst", ".zip", ".7z", ".rar", ".tar", ".gz", ".bz2", ".xz", ".zst", ".zstd", ".iso",
-            ".cab", ".dmg", ".wim", ".esd", ".rpm", ".deb", ".lzh", ".lha", ".arj", ".cpio",
+            ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tgz", ".tbz2", ".tbz", ".txz", ".tzst",
+            ".zip", ".jar", ".apk", ".ipa", ".epub", ".cbz", ".7z", ".rar", ".tar", ".gz", ".bz2",
+            ".xz", ".zst", ".zstd", ".iso", ".cab", ".dmg", ".wim", ".esd", ".rpm", ".deb", ".lzh",
+            ".lha", ".arj", ".cpio",
         ] {
             if lower.ends_with(suffix) && file_name.len() > suffix.len() {
                 return file_name[..file_name.len() - suffix.len()].to_string();
@@ -193,6 +216,8 @@ pub struct ExtractOptions {
     pub selected_paths: Option<Vec<String>>,
     /// 是否覆盖已存在文件
     pub overwrite: bool,
+    #[serde(default)]
+    pub auto_rename: bool,
     /// 解压目标目录模式（缺省时由 `smart_extract` 推导）
     #[serde(default)]
     pub extract_mode: Option<ExtractMode>,
@@ -202,10 +227,15 @@ pub struct ExtractOptions {
 }
 
 /// 解压结果摘要
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtractResult {
     pub output_dir: String,
+    pub skipped_files: usize,
+    pub failed_files: usize,
+    pub conflicts: Vec<String>,
+    pub written_paths: Vec<String>,
+    pub source_removable: bool,
     pub extracted_files: usize,
     pub total_bytes: u64,
     pub elapsed_ms: u64,
@@ -236,6 +266,14 @@ pub enum CompressFormat {
 #[serde(rename_all = "camelCase")]
 pub struct CompressOptions {
     pub input_paths: Vec<String>,
+    #[serde(default)]
+    pub overwrite: bool,
+    #[serde(default)]
+    pub auto_rename: bool,
+    #[serde(default)]
+    pub volume_size: Option<u64>,
+    #[serde(default)]
+    pub verify: bool,
     pub output_path: String,
     pub format: CompressFormat,
     /// 压缩等级 0（仅存储）~ 9（极限压缩），默认 6
@@ -250,9 +288,10 @@ pub struct CompressOptions {
 }
 
 /// 压缩结果摘要
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompressResult {
+    pub output_paths: Vec<String>,
     pub output_path: String,
     pub input_files: usize,
     pub original_bytes: u64,
@@ -277,6 +316,7 @@ pub struct TaskProgress {
     pub percent: f64,
     pub elapsed_ms: u64,
     pub speed_bps: f64,
+    pub can_pause: bool,
     pub paused: bool,
     pub done: bool,
 }

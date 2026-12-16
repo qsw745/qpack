@@ -113,6 +113,7 @@
 			<key>CFBundleTypeExtensions</key>
 			<array>
 				<string>zst</string>
+				<string>zstd</string>
 				<string>tzst</string>
 			</array>
 			<key>LSItemContentTypes</key>
@@ -132,12 +133,23 @@
 			<key>CFBundleTypeExtensions</key>
 			<array>
 				<string>bz2</string>
+				<string>tbz</string>
 				<string>tbz2</string>
 				<string>xz</string>
 				<string>txz</string>
 				<string>iso</string>
 				<string>cab</string>
 				<string>dmg</string>
+				<string>wim</string>
+				<string>esd</string>
+				<string>rpm</string>
+				<string>deb</string>
+				<string>lzh</string>
+				<string>lha</string>
+				<string>arj</string>
+				<string>cpio</string>
+				<string>z01</string>
+				<string>r00</string>
 			</array>
 		</dict>
 	</array>
@@ -204,6 +216,7 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>zst</string>
+					<string>zstd</string>
 					<string>tzst</string>
 				</array>
 				<key>public.mime-type</key>
