@@ -713,9 +713,19 @@ fn reg_query_default(key: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+#[cfg(target_os = "windows")]
+fn windows_menu_id() -> &'static str {
+    if is_microsoft_store_build() {
+        "QPackMenu"
+    } else {
+        offline::menu_id()
+    }
+}
+
 // MSIX 更新会改变 WindowsApps 下的可执行文件路径。只检查父键会把旧路径误报为可用。
 #[cfg(target_os = "windows")]
 fn windows_classic_menu_installed(exe: &str) -> bool {
+    let menu = windows_menu_id();
     [
         ("*", "01_extract_smart", "--extract-smart"),
         ("*", "05_open", "--open"),
@@ -726,7 +736,7 @@ fn windows_classic_menu_installed(exe: &str) -> bool {
     ]
     .iter()
     .all(|(kind, item, flag)| {
-        let key = format!(r"HKCU\Software\Classes\{kind}\shell\QPackMenu\shell\{item}\command");
+        let key = format!(r"HKCU\Software\Classes\{kind}\shell\{menu}\shell\{item}\command");
         let expected = format!(r#""{exe}" {flag} "%1""#);
         reg_query_default(&key).is_some_and(|command| command.eq_ignore_ascii_case(&expected))
     })
@@ -775,7 +785,51 @@ fn resolve_windows_file_icon(exe_path: &str, icon_file_name: &str) -> String {
 }
 
 #[cfg(target_os = "windows")]
+mod offline;
+
+#[cfg(target_os = "windows")]
+pub use offline::installer_action;
+
+#[cfg(target_os = "windows")]
+// 格式分组：(ProgID, 类型描述, 图标文件名, 关联扩展名列表)
+const WINDOWS_FORMATS: &[(&str, &str, &str, &[&str])] = &[
+    (
+        "QPack.zip",
+        "QPack ZIP 压缩包",
+        "file-zip.ico",
+        &["zip", "jar", "apk", "ipa", "epub", "cbz"],
+    ),
+    ("QPack.7z", "QPack 7Z 压缩包", "file-7z.ico", &["7z"]),
+    ("QPack.rar", "QPack RAR 压缩包", "file-rar.ico", &["rar"]),
+    ("QPack.tar", "QPack TAR 归档文件", "file-tar.ico", &["tar"]),
+    (
+        "QPack.gz",
+        "QPack GZIP 压缩包",
+        "file-gz.ico",
+        &["gz", "tgz"],
+    ),
+    (
+        "QPack.zst",
+        "QPack Zstandard 压缩包",
+        "file-zst.ico",
+        &["zst", "zstd", "tzst"],
+    ),
+    (
+        "QPack.archive",
+        "QPack 压缩包",
+        "file-archive.ico",
+        &[
+            "bz2", "tbz", "tbz2", "xz", "txz", "iso", "cab", "dmg", "wim", "esd", "rpm", "deb",
+            "lzh", "lha", "arj", "cpio", "z01", "r00",
+        ],
+    ),
+];
+
+#[cfg(target_os = "windows")]
 fn windows_file_icons_registered() -> bool {
+    if !is_microsoft_store_build() {
+        return offline::registered();
+    }
     let Some(val) = reg_query_default(r"HKCU\Software\Classes\QPack.7z\DefaultIcon") else {
         return false;
     };
@@ -789,6 +843,9 @@ fn register_windows_file_icons(force: bool) -> QResult<()> {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     let exe = current_exe_str()?;
+    if !is_microsoft_store_build() {
+        return offline::register(&exe);
+    }
     let open_cmd = format!("\"{}\" \"%1\"", exe);
 
     // 清理旧版 NSIS 写入的含空格/斜杠失效 ProgID 键
@@ -807,41 +864,7 @@ fn register_windows_file_icons(force: bool) -> QResult<()> {
             .status();
     }
 
-    // 格式分组：(ProgID, 类型描述, 图标文件名, 关联扩展名列表)
-    let groups: &[(&str, &str, &str, &[&str])] = &[
-        (
-            "QPack.zip",
-            "QPack ZIP 压缩包",
-            "file-zip.ico",
-            &["zip", "jar", "apk", "ipa", "epub", "cbz"],
-        ),
-        ("QPack.7z", "QPack 7Z 压缩包", "file-7z.ico", &["7z"]),
-        ("QPack.rar", "QPack RAR 压缩包", "file-rar.ico", &["rar"]),
-        ("QPack.tar", "QPack TAR 归档文件", "file-tar.ico", &["tar"]),
-        (
-            "QPack.gz",
-            "QPack GZIP 压缩包",
-            "file-gz.ico",
-            &["gz", "tgz"],
-        ),
-        (
-            "QPack.zst",
-            "QPack Zstandard 压缩包",
-            "file-zst.ico",
-            &["zst", "zstd", "tzst"],
-        ),
-        (
-            "QPack.archive",
-            "QPack 压缩包",
-            "file-archive.ico",
-            &[
-                "bz2", "tbz", "tbz2", "xz", "txz", "iso", "cab", "dmg", "wim", "esd", "rpm",
-                "deb", "lzh", "lha", "arj", "cpio", "z01", "r00",
-            ],
-        ),
-    ];
-
-    for &(prog_id, desc, icon_name, exts) in groups {
+    for &(prog_id, desc, icon_name, exts) in WINDOWS_FORMATS {
         let prog_key = format!(r"HKCU\Software\Classes\{}", prog_id);
         let icon_key = format!(r"{}\DefaultIcon", prog_key);
         let shell_key = format!(r"{}\shell", prog_key);
@@ -909,6 +932,7 @@ fn install_windows_context_menu() -> QResult<()> {
     let exe = current_exe_str()?;
     let icon_val = format!("\"{}\",0", exe);
 
+    let menu = windows_menu_id();
     let file_items = vec![
         (
             "01_extract_smart",
@@ -968,12 +992,12 @@ fn install_windows_context_menu() -> QResult<()> {
     ];
 
     install_windows_cascade(
-        r"HKCU\Software\Classes\*\shell\QPackMenu",
+        &format!(r"HKCU\Software\Classes\*\shell\{menu}"),
         &icon_val,
         &file_items,
     )?;
     install_windows_cascade(
-        r"HKCU\Software\Classes\Directory\shell\QPackMenu",
+        &format!(r"HKCU\Software\Classes\Directory\shell\{menu}"),
         &icon_val,
         &dir_items,
     )?;
@@ -983,6 +1007,9 @@ fn install_windows_context_menu() -> QResult<()> {
 
 #[cfg(target_os = "windows")]
 fn uninstall_windows_context_menu() -> QResult<()> {
+    if !is_microsoft_store_build() {
+        return offline::remove_menus(&current_exe_str()?);
+    }
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     for key in [

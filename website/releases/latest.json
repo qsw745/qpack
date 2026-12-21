@@ -1,27 +1,27 @@
 {
-  "version": "0.2.1",
-  "notes": "Windows 版提高了浅色和深色界面中文字的对比度，改善了解压进度、文件列表和设置等窗口的可读性，修复小窗口下部分文字显示不全的问题。macOS 同步版本号，界面和操作保持不变。",
-  "pub_date": "2026-12-21T09:38:19.090Z",
+  "version": "0.2.2",
+  "notes": "Windows 离线版修复卸载后残留的文件关联和右键菜单，保留用户改选的打开方式和微软商店版菜单。macOS 同步版本，功能保持不变。",
+  "pub_date": "2026-12-21T10:34:23.073Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSUJLSXR3REtUYWVMTkllZXczc2gxRnVocloyOG9NZVRSbnVnTStVUHQxWlNmcDg5RExzMG90KzVmN29kbk5LSkVBZmZLVEVOVXV5dnNwK0s3TGExdXZ1ZjdtbjJXV1FBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODQ1ODk4CWZpbGU6UVBhY2tfYWFyY2g2NC5hcHAudGFyLmd6CXZlcnNpb246MC4yLjEKZ1dyR2pnTTJ1cXZ1aXNzQjRxOXdXYitYVFpja2Q1TEVkUlVvbTNxa05vV1ZZMnlRWDBLT00vT2tlYStiM0lsVk9aOVFQa2NBTFVmYlI4VmE1SmVUQ1E9PQo=",
-      "url": "https://github.com/qsw745/qpack/releases/download/v0.2.1/QPack_aarch64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSUJLSXR3REtUYVFGdCtmUFQybDNBTFJlQWUxdURPNGcvY1F2NHJkbXBwVEpNa2Y0VGFxL0NGcTh6YlYzNFNzclRQT3FMczlTU0dKQVB2UlFmR3ZycExZVWJ5Yi9xR2c4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODQ5MjYyCWZpbGU6UVBhY2tfYWFyY2g2NC5hcHAudGFyLmd6CXZlcnNpb246MC4yLjIKZHdZdG9KN2xBQnpRTi9DMlNOa0ZMYVAvdldETWp5QVZ2bE9XS3pUYUlxRkxWV0JrVzhBSkxYR3JtcVhBRTFOZzkyb05MdU1FT0N6ZEF0a3ZRbzM3QkE9PQo=",
+      "url": "https://github.com/qsw745/qpack/releases/download/v0.2.2/QPack_aarch64.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSUJLSXR3REtUYVJtd0Z2bVhJTVdmRmwwY3Y5UGJoNUVEQjJBZmg0RDhoWE5Ga2Jma0hiVGg3ZG5DbVpOa1kzdnNtbXFVQXgwYTZ3RnJKdjdXQnZwVzJyZUpVemY4RHdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODQ1ODk4CWZpbGU6UVBhY2tfeDY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMQpHaVBmajNsNmx5WVJML0JJMGJyS21uNHpsalZTNlZNQU1GS3FOWFQzR2s2eEdjc0N0V2FWOEV4YnNJSkM3K3RZMVJ2a0ZJZU93a25UZnU3dVJKMU1Cdz09Cg==",
-      "url": "https://github.com/qsw745/qpack/releases/download/v0.2.1/QPack_x64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSUJLSXR3REtUYVUvbWh5cks1OVo0R2lPMEkrakNJd3hrYWMwNTVCQm9Kb3g3NmFEMUZJV1N3NHhZNTI2bi9DelNucStNUXJuNzdZcTV0SHFVQlhrQXpKQlpNN0NDYmdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODQ5MjYyCWZpbGU6UVBhY2tfeDY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMgpIaDZYK2h0WDBhck9Bd1l4UjRzcjQ4VzNLWlpCOFY1aHlKL21OUjFlOWs1Q2QvUGlrN0llajlKUzVZZERlOWU2cVJIMUxhejN3U2ZkcEFtVzMvRWVBUT09Cg==",
+      "url": "https://github.com/qsw745/qpack/releases/download/v0.2.2/QPack_x64.app.tar.gz"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSUJLSXR3REtUYWIyVEhCYlg2dG9PY0FPUzlwNm1BOVhNcVU4NVZIM0Y3RW5YNlNjZklzaGREUmlaWTVkK0Ewa0kwbFVUSEZtSHhyZ2dsWnkyWHl6K0pobHJOTFpNYXdFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODQ1NzI0CWZpbGU6UVBhY2tfMC4yLjFfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMi4xCnQzUE9TM1J4a0JXWlhLRDl3MjRVSm1Qa0FydmltL0UzR1BuOTBqdUZzd0FzaHUra0FyNVRCOENMZStTWUdCUUFqZndjaUF1ZFN5WUIva2dkWUJyeUNRPT0K",
-      "url": "https://github.com/qsw745/qpack/releases/download/v0.2.1/QPack_0.2.1_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSUJLSXR3REtUYWRrRmxhUzF5QnlCb09zdDN6Vm9uWXF2bng4aS9xaGxHRW9xMUY4VVBFSkpNdjRUcXd6Zm1kQ3VkU2UrZDBwVXU0NWJQQm9DQjVhZ2tKM3dJK3dua0F3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODQ5MjYyCWZpbGU6UVBhY2tfMC4yLjJfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMi4yCktyS3lPYlc3bVA0dElpVzN5NVRSVTF0RW95V3lMV29jN1VzWHFtdzhYWjVQbTNJQ1BZbFRMa21DbDBRdmwySm81Z1F2d0hTUFVKVkdtNGtzZnZTakJ3PT0K",
+      "url": "https://github.com/qsw745/qpack/releases/download/v0.2.2/QPack_0.2.2_x64-setup.exe"
     },
     "windows-x86_64-nsis": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSUJLSXR3REtUYWIyVEhCYlg2dG9PY0FPUzlwNm1BOVhNcVU4NVZIM0Y3RW5YNlNjZklzaGREUmlaWTVkK0Ewa0kwbFVUSEZtSHhyZ2dsWnkyWHl6K0pobHJOTFpNYXdFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODQ1NzI0CWZpbGU6UVBhY2tfMC4yLjFfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMi4xCnQzUE9TM1J4a0JXWlhLRDl3MjRVSm1Qa0FydmltL0UzR1BuOTBqdUZzd0FzaHUra0FyNVRCOENMZStTWUdCUUFqZndjaUF1ZFN5WUIva2dkWUJyeUNRPT0K",
-      "url": "https://github.com/qsw745/qpack/releases/download/v0.2.1/QPack_0.2.1_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSUJLSXR3REtUYWRrRmxhUzF5QnlCb09zdDN6Vm9uWXF2bng4aS9xaGxHRW9xMUY4VVBFSkpNdjRUcXd6Zm1kQ3VkU2UrZDBwVXU0NWJQQm9DQjVhZ2tKM3dJK3dua0F3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODQ5MjYyCWZpbGU6UVBhY2tfMC4yLjJfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMi4yCktyS3lPYlc3bVA0dElpVzN5NVRSVTF0RW95V3lMV29jN1VzWHFtdzhYWjVQbTNJQ1BZbFRMa21DbDBRdmwySm81Z1F2d0hTUFVKVkdtNGtzZnZTakJ3PT0K",
+      "url": "https://github.com/qsw745/qpack/releases/download/v0.2.2/QPack_0.2.2_x64-setup.exe"
     },
     "windows-x86_64-msi": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSUJLSXR3REtUYVFzcHdNMnBhVGdILzhNVUJBU2NZTE1GZFlvc09MTXJ0bFQ4d3RnN20vbmFkOFFkQkhoT0FSNUhVUjFJZVN6Wk5lTlg2K1E0S2ora0pNUTBtcHZsZGcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODQ1NzI0CWZpbGU6UVBhY2tfMC4yLjFfeDY0X3poLUNOLm1zaQl2ZXJzaW9uOjAuMi4xCldEd2Y2WFNEUHltWFVuanhka3Bsdk1RTnlUeERsVDdEcGFsbEU5UWg3ZGU5M2pxOXRYN2psd1JiTzJWMVVjVjNQazR0KzF6ZXBTYVNIalRjdUU3MUNBPT0K",
-      "url": "https://github.com/qsw745/qpack/releases/download/v0.2.1/QPack_0.2.1_x64_zh-CN.msi"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUSUJLSXR3REtUYWQ1TytCOFBaNS9WdmlwbFJQUVNBd2ZHTFA0WG5IdEFaUHBqODBpa2VBUUs5YTBmQ0o0b2NYTlVON2l3cjVLaGdGSUh0TnJXZW9rMmcwSE16WU1YYVFjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODQ5MjYyCWZpbGU6UVBhY2tfMC4yLjJfeDY0X3poLUNOLm1zaQl2ZXJzaW9uOjAuMi4yCkpSTFVUTGZOMld1dUt3VzZkMFZsMHVWbkQ2M0o1QmFJZVllc0kwaUVUZmFRdllVUHdidnpNc0ZOQUt4cmQ4WHN5R2FvRWtJSVV0b3FCUXhROU5XSURRPT0K",
+      "url": "https://github.com/qsw745/qpack/releases/download/v0.2.2/QPack_0.2.2_x64_zh-CN.msi"
     }
   }
 }

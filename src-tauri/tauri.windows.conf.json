@@ -1,5 +1,13 @@
 {
   "bundle": {
+    "fileAssociations": [],
+    "windows": {
+      "nsis": { "installerHooks": "installer/offline.nsh" },
+      "wix": {
+        "fragmentPaths": ["installer/offline.wxs"],
+        "componentGroupRefs": ["QPackOfflineShell"]
+      }
+    },
     "resources": {
       "binaries/windows/x64/7z.exe": "binaries/7z.exe",
       "binaries/windows/x64/7z.dll": "binaries/7z.dll",

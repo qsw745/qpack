@@ -1,0 +1,16 @@
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <!-- The component group links this fragment to Tauri's generated feature. -->
+    <ComponentGroup Id="QPackOfflineShell" />
+    <CustomAction Id="QPackRegisterFiles" FileKey="Path"
+                  ExeCommand="--register-offline-files" Return="check"
+                  Execute="deferred" Impersonate="yes" />
+    <CustomAction Id="QPackRemoveShell" FileKey="Path"
+                  ExeCommand="--unregister-offline-shell" Return="ignore"
+                  Execute="deferred" Impersonate="yes" />
+    <InstallExecuteSequence>
+      <Custom Action="QPackRegisterFiles" After="InstallFiles">NOT Installed AND NOT REMOVE</Custom>
+      <Custom Action="QPackRemoveShell" Before="RemoveFiles">Installed AND REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
+  </Fragment>
+</Wix>

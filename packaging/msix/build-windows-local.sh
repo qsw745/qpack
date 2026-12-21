@@ -21,7 +21,7 @@ stage="$(mktemp -d "$root/src-tauri/target/windows-src.XXXXXXXX")"
 echo "保留本次构建源码快照 $stage"
 # 两个架构使用同一份源码和静态文件，避免编译期间重建 dist 或改写主工作区生成文件。
 tar --exclude=target --exclude=.DS_Store -cf - package.json pnpm-lock.yaml dist \
-  src-tauri/{Cargo.*,Info.plist,build.rs,tauri*.json,binaries,src,capabilities,icons,win-shell-ext} \
+  src-tauri/{Cargo.*,Info.plist,build.rs,tauri*.json,binaries,src,capabilities,icons,installer,win-shell-ext} \
   packaging/msix | tar -xf - -C "$stage"
 ln -s "$root/node_modules" "$stage/node_modules"
 cd "$stage"
