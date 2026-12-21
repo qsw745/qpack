@@ -15,9 +15,9 @@ export function DropZoneHome({
   const engineStatus = useAppStore((s) => s.engineStatus);
 
   return (
-    <div className="flex flex-1 flex-col items-center justify-center p-8">
+    <div className="flex flex-1 flex-col items-center justify-center p-8 windows:overflow-y-auto windows:justify-center-safe windows:[@media(max-height:600px)]:py-3">
       <div
-        className={`flex w-full max-w-2xl flex-col items-center justify-center rounded-2xl border-2 border-dashed px-8 py-14 transition-all duration-200 ${
+        className={`flex w-full max-w-2xl flex-col items-center justify-center rounded-2xl border-2 border-dashed px-8 py-14 transition-all duration-200 windows:[@media(max-height:600px)]:py-5 ${
           isDragging
             ? "scale-[1.01] border-blue-500 bg-blue-50/70 dark:bg-blue-950/30"
             : "border-zinc-200 bg-zinc-50/60 hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900/40 dark:hover:border-zinc-700"

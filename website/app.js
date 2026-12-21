@@ -1,6 +1,6 @@
 // 官网安装包和商店的地址统一取自页面链接，避免回退到不同版本。
 const RELEASE_CONFIG = {
-  version: "v0.2.0",
+  version: "v0.2.1",
   baseUrl: "https://qisw.top/qpack",
   downloads: {
     "macos-arm64": "macOS (Apple Silicon)",

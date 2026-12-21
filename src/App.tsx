@@ -798,7 +798,7 @@ export default function App() {
                 >
                   {archive.fileName}
                 </span>
-                <span className="shrink-0 rounded-md bg-blue-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
+                <span className="shrink-0 rounded-md bg-blue-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 windows:max-[840px]:hidden">
                   {archive.formatLabel}
                 </span>
               </div>
@@ -817,7 +817,7 @@ export default function App() {
                   value={encodingOverride}
                   onChange={(e) => handleEncodingChange(e.target.value)}
                   title={`当前识别编码：${archive.detectedEncoding}`}
-                  className="h-8 max-[870px]:w-24 cursor-pointer appearance-none rounded-lg border border-zinc-200 bg-white pr-6 pl-7 text-xs text-zinc-700 outline-none hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                  className="h-8 max-[870px]:w-24 windows:max-[870px]:min-w-32 windows:max-[870px]:pr-2 cursor-pointer appearance-none rounded-lg border border-zinc-200 bg-white pr-6 pl-7 text-xs text-zinc-700 outline-none hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
                 >
                   {ENCODING_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>

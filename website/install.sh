@@ -7,7 +7,7 @@ set -euo pipefail
 
 BASE_URL="${QPACK_BASE_URL:-https://qisw.top/qpack}"
 BASE_URL="${BASE_URL%/}"
-VERSION="${QPACK_VERSION:-0.2.0}"
+VERSION="${QPACK_VERSION:-0.2.1}"
 
 if [[ "$(uname -s)" != Darwin ]]; then
   echo "错误：此脚本仅适用于 macOS。" >&2

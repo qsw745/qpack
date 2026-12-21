@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant windows (&:where(html[data-platform="windows"] *));
 
 @layer base {
   html,
@@ -6,8 +7,60 @@
   #root {
     height: 100%;
     overflow: hidden;
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
-      "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-family: var(--app-font, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+      "PingFang SC", "Microsoft YaHei", sans-serif);
+  }
+
+  html[data-platform="windows"] {
+    color-scheme: light dark;
+    --app-font: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    --font-weight-medium: 600;
+    --font-mono: Consolas, "Microsoft YaHei UI", "Microsoft YaHei", monospace;
+  }
+}
+
+/* 不直接改 Tailwind 色板，避免波及边框、底色和图标。文字类保持原优先级，
+   让 hover、active 等交互状态仍能生效。 */
+@layer utilities {
+  :where(html[data-platform="windows"]) {
+    & input::placeholder {
+      color: light-dark(#51515b, #bcbcc6);
+      opacity: 1;
+    }
+    & :is(.text-zinc-300, .text-zinc-400, .text-zinc-500):where(:not(svg)) {
+      color: light-dark(#3f3f46, #d4d4d8);
+    }
+    & .text-zinc-600:where(:not(svg)) {
+      color: light-dark(#33333b, #e4e4e7);
+    }
+    & .text-zinc-700:where(:not(svg)) {
+      color: light-dark(#27272a, #e4e4e7);
+    }
+    & :is(.text-red-500, .text-red-500\/90, .text-red-600):where(:not(svg)) {
+      color: light-dark(#b91c1c, #fca5a5);
+    }
+    & .text-amber-600:where(:not(svg)) {
+      color: light-dark(#92400e, #fcd34d);
+    }
+    & .text-emerald-600:where(:not(svg)) {
+      color: light-dark(#046344, #6ee7b7);
+    }
+    & .text-blue-600:where(:not(svg)) {
+      color: light-dark(#1749b5, #93c5fd);
+    }
+    & button.bg-blue-600 {
+      background-color: #194fc2;
+    }
+    /* 禁用时用灰底区分状态，避免按钮和标签一起变透明。 */
+    & button.bg-blue-600:disabled {
+      background-color: light-dark(#e4e4e7, #35353b);
+      color: light-dark(#52525b, #d4d4d8);
+      opacity: 1;
+      cursor: not-allowed;
+    }
+    & .text-blue-100 {
+      color: white;
+    }
   }
 }
 

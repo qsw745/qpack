@@ -1,6 +1,6 @@
 [package]
 name = "qpack_shell_ext"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "QPack Windows 11 native Explorer context menu COM extension"
 

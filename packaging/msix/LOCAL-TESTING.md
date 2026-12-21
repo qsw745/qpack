@@ -17,7 +17,7 @@ foreach ($arch in 'arm64','x64') {
 5. 在 Windows 11 ARM64 本机的 PowerShell 里解包运行，不注册、不安装、不切换商店版本。可选参数 `-CoveSample` 指向 CovePanel 2.2.74 完整安装包，追加真实样本的智能解压、校验和与内层 ZIP 测试。
 
 ```powershell
-Get-ChildItem .\dist-windows\QPack_0.2.0_*.msix | ForEach-Object {
+Get-ChildItem .\dist-windows\QPack_0.2.1_*.msix | ForEach-Object {
     .\packaging\msix\test-isolated.ps1 -Package $_.FullName -ResultsDir .\test-results
 }
 ```

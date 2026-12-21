@@ -1,6 +1,6 @@
 # 代码签名政策（Code Signing Policy）
 
-QPack 0.2.0 的 macOS 应用、磁盘映像和 Windows 安装包由维护者在本地构建。Windows 商店分发由 Microsoft Store 审核和签名，本版独立 EXE 与 MSI 未使用 Authenticode 签名。此前的 SignPath 工作流未用于本版。
+QPack 0.2.1 的 macOS 应用、磁盘映像和 Windows 安装包由维护者在本地构建。Windows 商店分发由 Microsoft Store 审核和签名，本版独立 EXE 与 MSI 未使用 Authenticode 签名。此前的 SignPath 工作流未用于本版。
 
 ## 成员与权限角色（Team Roles）
 - **Authors / Committers（代码提交者）**：QPack 仓库维护者及公开 Pull Request 贡献者（所有代码变更公开透明可审计）。
