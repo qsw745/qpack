@@ -3,7 +3,7 @@
     <!-- The component group links this fragment to Tauri's generated feature. -->
     <ComponentGroup Id="QPackOfflineShell" />
     <CustomAction Id="QPackRegisterFiles" FileKey="Path"
-                  ExeCommand="--register-offline-files" Return="check"
+                  ExeCommand="--register-offline-files &quot;[OriginalDatabase]&quot;" Return="check"
                   Execute="deferred" Impersonate="yes" />
     <CustomAction Id="QPackRemoveShell" FileKey="Path"
                   ExeCommand="--unregister-offline-shell" Return="ignore"

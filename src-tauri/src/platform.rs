@@ -789,6 +789,8 @@ mod offline;
 
 #[cfg(target_os = "windows")]
 pub use offline::installer_action;
+#[cfg(target_os = "windows")]
+pub(crate) use offline::update_cache::after_restart;
 
 #[cfg(target_os = "windows")]
 // 格式分组：(ProgID, 类型描述, 图标文件名, 关联扩展名列表)

@@ -88,4 +88,4 @@ foreach ($arch in @("x64", "arm64")) {
 
 从[官网](https://qisw.top/qpack/)或 [GitHub Releases](https://github.com/qsw745/qpack/releases/latest) 下载安装包。macOS 支持 Apple Silicon 和 Intel。Windows 可从 [Microsoft Store](https://apps.microsoft.com/detail/9NHLSGG1BZMZ) 安装，商店按独立审核流程更新。
 
-项目按 [MIT License](./LICENSE) 开源。0.2.2 的 macOS 应用和磁盘映像经过 Developer ID 签名与 Apple 公证。Windows 独立安装包未做 Authenticode 签名。应用内更新使用独立的数字签名，详见[代码签名说明](./CODE_SIGNING.md)。
+项目按 [MIT License](./LICENSE) 开源。0.2.3 的 macOS 应用和磁盘映像经过 Developer ID 签名与 Apple 公证。Windows 独立安装包未做 Authenticode 签名。应用内更新使用独立的数字签名，详见[代码签名说明](./CODE_SIGNING.md)。

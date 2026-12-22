@@ -4,6 +4,7 @@ pub mod error;
 pub mod models;
 pub mod platform;
 pub mod settings;
+mod update;
 
 use crate::archive::task_control::TaskRegistry;
 use crate::commands::{
@@ -231,6 +232,8 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
+            #[cfg(windows)]
+            platform::after_restart();
             archive::nested::cleanup_stale_sessions();
             archive::cleanup_stale();
             if let Some(win) = app.get_webview_window("main") {
@@ -286,6 +289,9 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            update::install_msi_update,
+            update::prepare_update_install,
+            update::relaunch_after_update,
             commands::take_pending_launch_paths,
             commands::pause_task,
             commands::resume_task,

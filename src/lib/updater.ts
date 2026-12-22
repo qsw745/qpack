@@ -1,5 +1,5 @@
 import { check, type Update } from "@tauri-apps/plugin-updater";
-import { relaunch } from "@tauri-apps/plugin-process";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { api } from "./api";
 
 export const MICROSOFT_STORE_WEB_URL =
@@ -51,7 +51,17 @@ export async function downloadAndInstallUpdate(
   let downloaded = 0;
   let total: number | null = null;
 
-  await update.downloadAndInstall((event) => {
+  if (await isStoreManagedUpdate()) return;
+  const progress = new Channel<[number, number | null]>();
+  progress.onmessage = ([downloaded, total]) => {
+    onProgress?.({
+      downloaded,
+      total,
+      percent: total ? Math.min(100, Math.round((downloaded / total) * 100)) : null,
+    });
+  };
+  if (await invoke<boolean>("install_msi_update", { rid: update.rid, progress })) return;
+  await update.download((event) => {
     switch (event.event) {
       case "Started":
         total = event.data.contentLength ?? null;
@@ -75,5 +85,8 @@ export async function downloadAndInstallUpdate(
     }
   });
 
-  await relaunch();
+  // 下载可能持续很久，安装前重新聚焦。仍由插件验证下载和安装签名。
+  await invoke("prepare_update_install");
+  await update.install();
+  await invoke("relaunch_after_update");
 }

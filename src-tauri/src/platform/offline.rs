@@ -1,4 +1,5 @@
 //! 卸载器与启动时的注册共用同一组文件类型。不修改系统 UserChoice 或 MSIX 的注册。
+pub(crate) mod update_cache;
 use super::{
     current_exe_str, is_microsoft_store_build, notify_shell_assoc_changed,
     resolve_windows_file_icon, QResult, WINDOWS_FORMATS,
@@ -193,6 +194,7 @@ pub(super) fn remove_menus(exe: &str) -> QResult<()> {
 pub fn installer_action() -> Option<QResult<()>> {
     let mut args = std::env::args_os().skip(1);
     let arg = args.next()?;
+    let source = args.next();
     if args.next().is_some()
         || is_microsoft_store_build()
         || !matches!(bundle_type(), Some(BundleType::Nsis | BundleType::Msi))
@@ -200,8 +202,14 @@ pub fn installer_action() -> Option<QResult<()>> {
         return None;
     }
     match arg.to_str()? {
-        "--register-offline-files" => Some(current_exe_str().and_then(|exe| register(&exe))),
-        "--unregister-offline-shell" => Some(unregister()),
+        "--register-offline-files" => Some(current_exe_str().and_then(|exe| {
+            register(&exe)?;
+            if let Some(source) = source {
+                update_cache::remember(std::path::Path::new(&source));
+            }
+            Ok(())
+        })),
+        "--unregister-offline-shell" if source.is_none() => Some(unregister()),
         _ => None,
     }
 }

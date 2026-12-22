@@ -1,12 +1,12 @@
 {
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "QPack - 极简、高性能、跨平台解压缩工具",
   "homepage": "https://qisw.top/qpack/",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://qisw.top/qpack/releases/QPack_0.2.2_x64-setup.exe#/dl.exe",
-      "hash": "d6fd8dddefa06ab06be2cb14d1430df0322e6c49cbcdee7cf77c238d2f72a001"
+      "url": "https://qisw.top/qpack/releases/QPack_0.2.3_x64-setup.exe#/dl.exe",
+      "hash": "10e593bd7bbf30ee3a695a00a84a2e9cf744b84c0ff254c2c5b5603b2e8bde18"
     }
   },
   "installer": {

@@ -1,7 +1,7 @@
 ; Tauri's default file association macros overwrite the original default on upgrade.
 ; Use the same owner-aware registry code as the desktop application instead.
 !macro NSIS_HOOK_POSTINSTALL
-  ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --register-offline-files' $0
+  ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --register-offline-files "$EXEPATH"' $0
   DetailPrint "QPack register: $0"
 !macroend
 

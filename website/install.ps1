@@ -5,8 +5,8 @@
 $ErrorActionPreference = "Stop"
 
 $BaseUrl = if ($env:QPACK_BASE_URL) { $env:QPACK_BASE_URL.TrimEnd("/") } else { "https://qisw.top/qpack" }
-$ReleaseVersion = "0.2.2"
-$ReleaseSha256 = "d6fd8dddefa06ab06be2cb14d1430df0322e6c49cbcdee7cf77c238d2f72a001"
+$ReleaseVersion = "0.2.3"
+$ReleaseSha256 = "10e593bd7bbf30ee3a695a00a84a2e9cf744b84c0ff254c2c5b5603b2e8bde18"
 $Version = if ($env:QPACK_VERSION) { $env:QPACK_VERSION } else { $ReleaseVersion }
 $InstallerName = "QPack_${Version}_x64-setup.exe"
 $DownloadUrl = "${BaseUrl}/releases/${InstallerName}"
